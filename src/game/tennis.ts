@@ -1,6 +1,7 @@
 import { CONFIG } from "../config";
 import { Score, type Who } from "./score";
 import { Sfx } from "./audio";
+import type { Court3D } from "./court3d";
 
 /**
  * Step 3: the tennis match.
@@ -125,7 +126,8 @@ export class Tennis {
   /** Extra time (s) to wait for a player's swing to arrive, e.g. a friend playing over the internet. */
   extraGrace: [number, number] = [0, 0];
   private fxQueue: [string, unknown[]][] = [];
-  private popupsSent = 0;
+  /** When set, the court is drawn in 3D and this canvas only carries the score and messages. */
+  court3d: Court3D | null = null;
 
   get twoPlayer() {
     return this.human[1];
@@ -233,7 +235,7 @@ export class Tennis {
     }
     if (!this.lastStep) this.lastStep = now;
     // Fixed small physics steps so fast balls don't skip the net or a bounce.
-    let dt = Math.min(0.1, now - this.lastStep);
+    let dt = Math.min(0.25, now - this.lastStep);
     this.lastStep = now;
     while (dt > 0) {
       const h = Math.min(dt, 1 / 240);
@@ -833,6 +835,18 @@ export class Tennis {
   private render() {
     const c = this.ctx;
     const W = this.canvas.width, H = this.canvas.height;
+    if (this.court3d) {
+      this.court3d.render({
+        ball: { ...this.ball.p, visible: this.ball.visible },
+        trail: this.trail,
+        players: this.players.map((p) => ({ x: p.x, y: p.y, swingAge: this.now - p.swingAt, swingSide: p.swingSide })),
+        view: this.view,
+        now: this.now,
+      });
+      c.clearRect(0, 0, W, H);
+      this.drawHud();
+      return;
+    }
     // Sky / stands
     const sky = c.createLinearGradient(0, 0, 0, H * 0.35);
     sky.addColorStop(0, "#16324a");

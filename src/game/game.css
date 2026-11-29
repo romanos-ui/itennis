@@ -68,3 +68,6 @@ td { min-width: 90px; }
 .small { font-size: 12px; }
 #remote-wait.hidden { display: none; }
 .opts.hidden { display: none; }
+#court3d { width: 100%; aspect-ratio: 1100 / 640; border-radius: 10px; display: block; }
+.court-wrap.is3d #court { position: absolute; inset: 0; height: 100%; background: transparent; pointer-events: none; }
+.court-wrap:not(.is3d) #court3d { display: none; }

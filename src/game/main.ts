@@ -6,6 +6,7 @@ import type { Angles, ControllerToGame, GameToController, RawMsg, SwingMsg } fro
 import { drawRacket } from "./racket";
 import { Tennis, type Snapshot } from "./tennis";
 import { HostLink, PhoneLink } from "./link";
+import { Court3D } from "./court3d";
 import { makeRoomCode, normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 
@@ -509,6 +510,29 @@ if (!isRemote) {
   });
 }
 $("play").addEventListener("click", startMatch);
+
+// ---------- 3D / 2D ----------
+let court3d: Court3D | null = null;
+function setGraphics(want3d: boolean) {
+  if (want3d && !court3d) {
+    try {
+      court3d = new Court3D($<HTMLCanvasElement>("court3d"));
+    } catch (e) {
+      console.error(e);
+      log("Το 3D δεν υποστηρίζεται εδώ, μένω στο 2D");
+      want3d = false;
+    }
+  }
+  tennis.court3d = want3d ? court3d : null;
+  document.querySelector(".court-wrap")!.classList.toggle("is3d", want3d);
+  $("gfx").textContent = want3d ? "🧊 3D (πάτα για 2D)" : "▭ 2D (πάτα για 3D)";
+  localStorage.setItem("itennis-gfx", want3d ? "3d" : "2d");
+}
+setGraphics(localStorage.getItem("itennis-gfx") !== "2d");
+$("gfx").addEventListener("click", () => setGraphics(!tennis.court3d));
+window.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() === "g") setGraphics(!tennis.court3d);
+});
 
 // ---------- Sound, stats, report ----------
 const sfx = tennis.sfx;
