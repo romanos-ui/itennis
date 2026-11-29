@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "2.0";
+export const VERSION = "2.1";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -35,7 +35,7 @@ export const CONFIG = {
   // ---------- Swing detection (runs on the phone) ----------
   swing: {
     /** A swing starts when |rotationRate| goes above this (deg/s). */
-    startThreshold: 300,
+    startThreshold: 450,
     /** ...and ends when it drops below this (deg/s). */
     endThreshold: 150,
     /** Report the swing once speed falls below this fraction of its peak. */
@@ -47,26 +47,24 @@ export const CONFIG = {
     /** Force-finish a swing after this long (ms). */
     maxDurationMs: 600,
     /** No new swing for this long after one ends (ms). */
-    cooldownMs: 250,
+    cooldownMs: 450,
+    /** Swings weaker than this (0–1) are ignored. */
+    minPower: 0.05,
     /**
-     * Which sign of rotation around the phone's long axis (rotationRate.gamma) is a forehand.
-     * Flip to -1 for left-handed players or if forehand/backhand come out swapped.
+     * Spin direction around the vertical that counts as a forehand: +1 = counter-clockwise
+     * seen from above (right-handed player). Use -1 for left-handed players.
      */
     forehandSign: 1,
-    /** Flip to -1 if low-to-high swings come out as negative verticalAngle. */
-    verticalSign: 1,
   },
 
-  // ---------- Serve detection (runs on the phone) ----------
-  serve: {
-    /** Phone counts as "raised" when tilted up this many degrees past the calibrated position. */
-    raiseDegrees: 45,
-    /** A downward swing must start within this long after the raise (ms). */
-    raiseWindowMs: 1500,
-    /** The swing counts as overhead if rotation around the short axis (beta) dominates by this ratio. */
-    dominance: 1.2,
-    /** Flip to -1 if serves are not detected because the downward rotation has the other sign. */
-    downSign: 1,
+  // ---------- Overhead: serve or smash (runs on the phone) ----------
+  overhead: {
+    /** The phone counts as "raised" when its top points up at least this much (deg above horizontal). */
+    raisedBeta: 65,
+    /** The downward swing must start within this long after the phone was raised (ms). */
+    raisedWindowMs: 1500,
+    /** ...and the racket head must be moving down at least this steeply at the peak (deg). */
+    minDownAngle: 25,
   },
 
   // ---------- Feedback ----------

@@ -1,7 +1,7 @@
 import Peer, { type DataConnection } from "peerjs";
 import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
-import type { CalibrateMsg, ControllerToGame, GameToController, RawMsg, ServeMsg, SwingMsg, Vec3 } from "../shared/protocol";
+import type { CalibrateMsg, ControllerToGame, GameToController, RawMsg, SwingMsg, Vec3 } from "../shared/protocol";
 import { normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 import { SwingDetector } from "./swing";
@@ -65,15 +65,13 @@ function onMotion(e: DeviceMotionEvent) {
 // ---------- Swing / serve detection ----------
 const detector = new SwingDetector();
 let lastSwingText = "";
-function onSwing(ev: SwingMsg | ServeMsg) {
+function onSwing(ev: SwingMsg) {
   send(ev);
   const ms = CONFIG.vibrateMinMs + ev.power * (CONFIG.vibrateMaxMs - CONFIG.vibrateMinMs);
   navigator.vibrate?.(Math.round(ms));
   const pct = Math.round(ev.power * 100);
-  lastSwingText =
-    ev.type === "serve"
-      ? `ΣΕΡΒΙΣ ${pct}%`
-      : `${ev.side === "forehand" ? "FOREHAND" : "BACKHAND"} ${pct}% · face ${ev.faceAngle}° · ύψος ${ev.verticalAngle}°`;
+  const name = ev.side === "forehand" ? "FOREHAND" : ev.side === "backhand" ? "BACKHAND" : "ΑΠΟ ΨΗΛΑ";
+  lastSwingText = `${name} ${pct}% · ύψος ${ev.verticalAngle}°`;
   log(lastSwingText);
   const el = $("swing");
   el.textContent = lastSwingText;

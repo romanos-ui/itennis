@@ -32,7 +32,8 @@ export interface SwingMsg {
   type: "swing";
   /** 0–1, from the peak rotation speed. */
   power: number;
-  side: "forehand" | "backhand";
+  /** "overhead" = from above the head: a serve, or a smash during a rally. */
+  side: "forehand" | "backhand" | "overhead";
   /** Racket face roll at the peak, relative to calibration (deg). + = open face. */
   faceAngle: number;
   /** Swing direction up/down at the peak (deg). + = low-to-high (lob), − = high-to-low. */
@@ -44,12 +45,6 @@ export interface SwingMsg {
   durationMs: number;
 }
 
-export interface ServeMsg {
-  type: "serve";
-  power: number;
-  peakTimestamp: number;
-  peakRate: number;
-}
 
 export interface HelloMsg {
   type: "hello";
@@ -74,7 +69,7 @@ export interface PongMsg {
   phoneT: number;
 }
 
-export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg | ServeMsg;
+export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg;
 export type GameToController =
   | PingMsg
   | { type: "welcome"; room: string }

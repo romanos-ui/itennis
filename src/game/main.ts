@@ -2,7 +2,7 @@ import Peer, { type DataConnection } from "peerjs";
 import QRCode from "qrcode";
 import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
-import type { Angles, ControllerToGame, GameToController, RawMsg, ServeMsg, SwingMsg } from "../shared/protocol";
+import type { Angles, ControllerToGame, GameToController, RawMsg, SwingMsg } from "../shared/protocol";
 import { drawRacket } from "./racket";
 import { makeRoomCode, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
@@ -193,7 +193,6 @@ function onMessage(msg: ControllerToGame) {
       onPong(msg.t, msg.phoneT);
       break;
     case "swing":
-    case "serve":
       onSwing(msg, false);
       break;
     case "calibrate":
@@ -300,17 +299,16 @@ let flashUntil = 0;
 /** Phone clock → game clock (falls back to "now" until the clocks are lined up). */
 const toGameTime = (phoneT: number) => (clockOffset == null ? performance.now() : phoneT - clockOffset);
 
-function onSwing(ev: SwingMsg | ServeMsg, local: boolean) {
+function onSwing(ev: SwingMsg, local: boolean) {
   const t = local ? ev.peakTimestamp : toGameTime(ev.peakTimestamp);
   const pct = Math.round(ev.power * 100);
-  const label = ev.type === "serve" ? `ΣΕΡΒΙΣ ${pct}%` : `${ev.side === "forehand" ? "Forehand" : "Backhand"} ${pct}%`;
+  // In step 3 an overhead becomes a serve or a smash depending on the game situation.
+  const name = ev.side === "forehand" ? "Forehand" : ev.side === "backhand" ? "Backhand" : "Σερβίς / Καρφί";
+  const label = `${name} ${pct}%`;
   swingMarks.push({ t, label });
   flashUntil = performance.now() + 400;
   const lag = Math.round(performance.now() - t);
-  const detail =
-    ev.type === "serve"
-      ? `${ev.peakRate}°/s`
-      : `face ${ev.faceAngle}° · ύψος ${ev.verticalAngle}° · ${ev.peakRate}°/s · ${ev.durationMs}ms`;
+  const detail = `face ${ev.faceAngle}° · ύψος ${ev.verticalAngle}° · ${ev.peakRate}°/s · ${ev.durationMs}ms`;
   const banner = $("swing-banner");
   banner.innerHTML = `<b>${label}</b><span>${detail}${local ? " · πληκτρολόγιο" : ` · έφτασε ${lag}ms μετά`}</span>`;
   banner.classList.remove("flash");
@@ -348,10 +346,9 @@ window.addEventListener("keyup", (e) => {
   delete keyDown[k];
   const now = performance.now();
   const power = Math.min(1, (now - down) / 600);
-  if (k === "s") onSwing({ type: "serve", power, peakTimestamp: now, peakRate: 0 }, true);
-  else onSwing({
-    type: "swing", power, side: k === "f" ? "forehand" : "backhand",
-    faceAngle: 0, verticalAngle: 0, peakTimestamp: now, peakRate: 0, durationMs: 0,
+  onSwing({
+    type: "swing", power, side: k === "f" ? "forehand" : k === "b" ? "backhand" : "overhead",
+    faceAngle: 0, verticalAngle: k === "s" ? -60 : 0, peakTimestamp: now, peakRate: 0, durationMs: 0,
   }, true);
 });
 
