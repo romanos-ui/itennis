@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "2.3";
+export const VERSION = "2.4";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -58,6 +58,19 @@ export const CONFIG = {
   },
 
   // ---------- Overhead: serve or smash (runs on the phone) ----------
+  /** The three zones, measured from where the racket points after "Calibrate" (= centre). */
+  zones: {
+    /** Racket pointing more than this to the left/right of centre counts as left/right (deg). */
+    sideDeg: 30,
+    /** "High" (serve/smash) = racket points at least this far above the horizon (deg)... */
+    highElevDeg: 50,
+    /** ...while within this many degrees of the centre... */
+    centerHalfWidthDeg: 45,
+    /** ...or points almost straight up, wherever (deg above horizon). */
+    straightUpDeg: 70,
+    /** How far back before the swing's peak we look for where the racket came from (ms). */
+    lookbackMs: 500,
+  },
   overhead: {
     /** The phone counts as "raised" when its top points up at least this much (deg above horizontal, from gravity). */
     raisedDeg: 50,

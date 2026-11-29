@@ -19,6 +19,8 @@ export interface RawMsg {
   accelerationIncludingGravity: Vec3 | null;
   /** degrees, from deviceorientation. */
   orientation: { alpha: number; beta: number; gamma: number };
+  /** Where the racket is, as the phone sees it (left / center / right / high). */
+  zone?: { zone: "left" | "center" | "right" | "high"; right: number; elev: number };
   /** ms between devicemotion events, as reported by the browser. */
   motionInterval: number;
   /** Measured devicemotion events per second on the phone. */

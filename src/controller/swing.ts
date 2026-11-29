@@ -52,15 +52,27 @@ export function analyse(rate: Angles, o: Angles, upVec?: [number, number, number
   };
 }
 
+export type Zone = "left" | "center" | "right" | "high";
+
+interface ZoneSample {
+  t: number;
+  /** Where the racket points, left/right of the calibrated centre (deg, + = right). */
+  right: number;
+  /** How far the racket points above the horizon (deg). */
+  elev: number;
+}
+
 /**
- * Detects swings from gyroscope samples.
+ * Detects swings from gyroscope samples and names them by where the racket was:
  *
- * A swing starts when |rotationRate| rises above startThreshold; we track the peak and report
- * the swing once the speed has clearly dropped. After a swing there is a cooldown, so the arm
- * coming back (follow-through) isn't counted as a second swing.
+ *   after "Calibrate" the racket is in the CENTRE.
+ *   swing that comes from the RIGHT  → forehand (right-handed player)
+ *   swing that comes from the LEFT   → backhand
+ *   racket in the centre and HIGH, then a downward swing → serve / smash
  *
- * Overhead (serve / smash): the phone top was pointing up shortly before, and at the peak the
- * racket head is moving down.
+ * A swing starts when |rotationRate| rises above startThreshold; we report it once the speed has
+ * clearly dropped past its peak. For the zone we look back at where the racket was just before
+ * the peak (the backswing). A fast takeaway (racket going back, not forward) is ignored.
  */
 export class SwingDetector {
   private calibration: Angles = { alpha: 0, beta: 0, gamma: 0 };
@@ -71,22 +83,60 @@ export class SwingDetector {
   private cooldownUntil = 0;
   private lastRaised = -Infinity;
   private tossAt = -Infinity;
+  /** Unwrapped heading of the racket (deg, + = counter-clockwise from above), 0 at calibration. */
+  private heading = 0;
+  private lastPhi: number | null = null;
+  private history: ZoneSample[] = [];
 
   /** Current |rotationRate| (deg/s), for display. */
   magnitude = 0;
+  /** Current zone of the racket, for display. */
+  zone: Zone = "center";
+  right = 0;
+  elev = 0;
 
   /** The player tapped "toss": the next swing is a serve, whatever it looks like. */
   toss(t: number) {
     this.tossAt = t;
   }
 
-  /** True while a serve/smash would be recognised (phone raised or ball tossed). */
+  /** True while a serve/smash would be recognised (racket high in the centre, or ball tossed). */
   overheadReady(t: number) {
     return t - this.lastRaised < CONFIG.overhead.raisedWindowMs || t - this.tossAt < CONFIG.overhead.tossWindowMs;
   }
 
+  /** The racket is now in the centre. */
   setCalibration(o: Angles) {
     this.calibration = { ...o };
+    this.heading = 0;
+    this.history = [];
+  }
+
+  private track(s: MotionSample, up: [number, number, number]) {
+    // Direction the racket (top of the phone) points, in room axes (W3C: x east, y north, z up).
+    // It depends only on alpha and beta, and stays correct when the angles "flip" near gamma ±90°.
+    const a = s.orientation.alpha * DEG, b = s.orientation.beta * DEG;
+    const dx = -Math.cos(b) * Math.sin(a), dy = Math.cos(a) * Math.cos(b);
+    if (Math.hypot(dx, dy) > 0.3) {
+      const phi = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (this.lastPhi != null) this.heading += angleDiff(phi, this.lastPhi);
+      this.lastPhi = phi;
+    }
+    const z = CONFIG.zones;
+    this.right = -this.heading;
+    this.elev = (Math.asin(clamp(up[1], -1, 1)) * 180) / Math.PI;
+    this.zone =
+      this.elev > z.highElevDeg && Math.abs(this.right) < z.centerHalfWidthDeg
+        ? "high"
+        : this.elev > z.straightUpDeg
+          ? "high"
+          : this.right > z.sideDeg
+            ? "right"
+            : this.right < -z.sideDeg
+              ? "left"
+              : "center";
+    this.history.push({ t: s.t, right: this.right, elev: this.elev });
+    while (this.history.length && this.history[0].t < s.t - 1000) this.history.shift();
   }
 
   update(s: MotionSample): SwingMsg | null {
@@ -94,11 +144,9 @@ export class SwingDetector {
     const mag = Math.hypot(s.rate.alpha, s.rate.beta, s.rate.gamma);
     this.magnitude = mag;
 
-    const ov = CONFIG.overhead;
     const up = s.up ?? upFromOrientation(s.orientation);
-    // Only count "raised" while the phone is fairly still, so a fast groundstroke whose
-    // follow-through ends high doesn't arm the serve.
-    if (up[1] > Math.sin(ov.raisedDeg * DEG) && mag < CONFIG.swing.startThreshold) this.lastRaised = s.t;
+    this.track(s, up);
+    if (this.zone === "high" && mag < sw.startThreshold) this.lastRaised = s.t;
 
     if (!this.active) {
       if (mag >= sw.startThreshold && s.t >= this.cooldownUntil) {
@@ -121,26 +169,54 @@ export class SwingDetector {
     if (!ended && duration < sw.maxDurationMs) return null;
 
     this.active = false;
-    this.cooldownUntil = s.t + sw.cooldownMs;
     if (duration < sw.minDurationMs || !this.peak) return null;
     const power = clamp((this.peakMag - sw.startThreshold) / (sw.fullPowerRate - sw.startThreshold), 0, 1);
     if (power < sw.minPower) return null;
-    return this.classify(this.peak, this.peakMag, duration, power);
+    const ev = this.classify(this.peak, this.peakMag, duration, power);
+    // A takeaway / lift that isn't a real shot doesn't start the cooldown, so the real
+    // forward swing right after it is still caught.
+    if (ev) this.cooldownUntil = s.t + sw.cooldownMs;
+    return ev;
   }
 
-  private classify(p: MotionSample, peakMag: number, duration: number, power: number): SwingMsg {
+  private classify(p: MotionSample, peakMag: number, duration: number, power: number): SwingMsg | null {
+    const z = CONFIG.zones;
     const a = analyse(p.rate, p.orientation, p.up);
-    const raisedRecently = this.start - this.lastRaised < CONFIG.overhead.raisedWindowMs;
+    const fh = CONFIG.swing.forehandSign;
     const tossed = this.start - this.tossAt < CONFIG.overhead.tossWindowMs;
-    let side: SwingMsg["side"];
-    // Overhead if the ball was tossed, or the phone was held up high and then swung downward.
-    if (tossed || (raisedRecently && a.verticalAngle < -CONFIG.overhead.minDownAngle)) {
-      side = "overhead";
-      this.lastRaised = -Infinity;
-      this.tossAt = -Infinity;
-    } else {
-      side = Math.sign(a.spinUp || 1) === CONFIG.swing.forehandSign ? "forehand" : "backhand";
+
+    // Where was the racket in the moments before the peak (the backswing)?
+    const from = p.t - z.lookbackMs;
+    let mostRight = 0, mostLeft = 0, wasHigh = false;
+    for (const h of this.history) {
+      if (h.t < from || h.t > p.t) continue;
+      mostRight = Math.max(mostRight, h.right);
+      mostLeft = Math.min(mostLeft, h.right);
+      if ((h.elev > z.highElevDeg && Math.abs(h.right) < z.centerHalfWidthDeg) || h.elev > z.straightUpDeg) wasHigh = true;
     }
+    if (p.t - this.lastRaised < CONFIG.overhead.raisedWindowMs) wasHigh = true;
+
+    let side: SwingMsg["side"];
+    if (tossed || (wasHigh && a.verticalAngle < -CONFIG.overhead.minDownAngle)) {
+      side = "overhead";
+    } else if (wasHigh && a.verticalAngle > 0 && Math.abs(a.spinUp) < 0.6 * peakMag) {
+      return null; // just lifting the racket up
+    } else {
+      const fromRight = mostRight >= -mostLeft;
+      const extreme = fromRight ? mostRight : -mostLeft;
+      if (extreme > z.sideDeg) {
+        // Forehand comes from the right (for a right-hander) and must swing towards the left.
+        side = fromRight === fh > 0 ? "forehand" : "backhand";
+        const expectedSpin = side === "forehand" ? fh : -fh;
+        if (Math.sign(a.spinUp) !== expectedSpin) return null; // racket going back, not a shot
+      } else {
+        // From the centre: go by the spin direction, but only for a clear sideways swing.
+        if (Math.abs(a.spinUp) < 0.5 * peakMag) return null;
+        side = Math.sign(a.spinUp) === fh ? "forehand" : "backhand";
+      }
+    }
+    this.lastRaised = -Infinity;
+    this.tossAt = -Infinity;
     return {
       type: "swing",
       power,

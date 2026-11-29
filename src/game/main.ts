@@ -335,6 +335,33 @@ function renderRacket() {
   const flash = Math.max(0, (flashUntil - performance.now()) / 400);
   const o: Angles = latest ? latest.orientation : { alpha: -mouseYaw, beta: 0, gamma: 0 };
   drawRacket(rc, o, latest ? calibration : { alpha: 0, beta: 0, gamma: 0 }, flash);
+  if (latest?.zone) drawZones(latest.zone);
+}
+
+/** Three zones along the bottom (left = backhand, centre, right = forehand) and HIGH on top. */
+function drawZones(z: NonNullable<RawMsg["zone"]>) {
+  const W = rc.canvas.width, H = rc.canvas.height;
+  const boxes: [string, string, number, number, number, number][] = [
+    ["left", "◀ BACKHAND", 10, H - 46, 200, 36],
+    ["center", "ΚΕΝΤΡΟ", W / 2 - 100, H - 46, 200, 36],
+    ["right", "FOREHAND ▶", W - 210, H - 46, 200, 36],
+    ["high", "▲ ΣΕΡΒΙΣ / ΚΑΡΦΙ", W / 2 - 110, 10, 220, 36],
+  ];
+  rc.save();
+  rc.font = "bold 16px system-ui, sans-serif";
+  rc.textAlign = "center";
+  rc.textBaseline = "middle";
+  for (const [name, label, x, y, w, h] of boxes) {
+    const on = z.zone === name;
+    rc.fillStyle = on ? "rgba(255, 214, 10, 0.9)" : "rgba(0, 0, 0, 0.25)";
+    rc.fillRect(x, y, w, h);
+    rc.fillStyle = on ? "#111" : "rgba(255, 255, 255, 0.6)";
+    rc.fillText(label, x + w / 2, y + h / 2);
+  }
+  rc.fillStyle = "rgba(255, 255, 255, 0.7)";
+  rc.font = "13px system-ui, sans-serif";
+  rc.fillText(`δεξιά ${z.right}° · ύψος ${z.elev}°`, W / 2, H - 58);
+  rc.restore();
 }
 
 // ---------- Keyboard fallback + debug toggle ----------

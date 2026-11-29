@@ -260,6 +260,7 @@ function startStreaming() {
       acceleration: state.acceleration,
       accelerationIncludingGravity: state.accelerationIncludingGravity,
       orientation: state.orientation,
+      zone: { zone: detector.zone, right: Math.round(detector.right), elev: Math.round(detector.elev) },
       motionInterval: state.motionInterval,
       motionHz: state.motionHz,
     };
@@ -337,5 +338,8 @@ $("toss").addEventListener("pointerdown", () => {
   navigator.vibrate?.(15);
 });
 setInterval(() => {
-  $("ready").textContent = detector.overheadReady(performance.now()) ? "⬆ Έτοιμο για σερβίς / καρφί: χτύπα!" : "";
+  const names = { left: "◀ ΑΡΙΣΤΕΡΑ (backhand)", center: "● ΚΕΝΤΡΟ", right: "ΔΕΞΙΑ (forehand) ▶", high: "▲ ΨΗΛΑ (σερβίς / καρφί)" };
+  $("ready").textContent = detector.overheadReady(performance.now())
+    ? "⬆ Έτοιμο για σερβίς / καρφί: χτύπα προς τα κάτω!"
+    : `θέση: ${names[detector.zone]}`;
 }, 100);
