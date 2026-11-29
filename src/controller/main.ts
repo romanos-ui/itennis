@@ -3,7 +3,7 @@ import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
 import type { CalibrateMsg, ControllerToGame, GameToController, RawMsg, Vec3 } from "../shared/protocol";
 import { normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
-import { Relay } from "../shared/relay";
+import { makeRelay, type RelayLike } from "../shared/relay";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const startBtn = $<HTMLButtonElement>("start");
@@ -117,12 +117,12 @@ let conn: DataConnection | null = null;
 let peer: Peer | null = null;
 
 // Fallback relay: starts if there's no direct link after CONFIG.directTimeoutMs.
-let relay: Relay | null = null;
+let relay: RelayLike | null = null;
 let relayLinked = false;
 function startRelay() {
   if (relay || !room) return;
   log("δεν βρέθηκε απευθείας δρόμος, δοκιμάζω relay");
-  relay = new Relay(room, "phone", (m) => {
+  relay = makeRelay(room, "phone", (m) => {
     const msg = m as GameToController;
     if (!relayLinked && !conn?.open) {
       relayLinked = true;

@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: Deploy relay + site
 
 on:
   push:
@@ -20,14 +20,32 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+
+      # 1. Relay server on Cloudflare (skipped until the Cloudflare secrets exist).
+      - name: Deploy relay to Cloudflare
+        id: relay
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: relay
+        run: |
+          npm ci
+          npx wrangler deploy | tee deploy.log
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          echo "Relay URL: $url"
+          echo "ws=${url/https:/wss:}" >> "$GITHUB_OUTPUT"
+
+      # 2. The game site, pointed at the relay.
       - run: npm ci
       - run: npm run build
+        env:
+          VITE_RELAY_WS: ${{ steps.relay.outputs.ws }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

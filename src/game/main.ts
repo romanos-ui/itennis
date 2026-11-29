@@ -4,7 +4,7 @@ import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
 import type { ControllerToGame, GameToController, RawMsg } from "../shared/protocol";
 import { makeRoomCode, peerIdForRoom, peerOptions } from "../shared/room";
-import { Relay } from "../shared/relay";
+import { makeRelay, type RelayLike } from "../shared/relay";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -93,7 +93,7 @@ peer.on("connection", (c) => {
 
 // ---------- Fallback relay ----------
 let lastRelayMsg = 0;
-const relay = new Relay(room, "game", (m) => {
+const relay: RelayLike = makeRelay(room, "game", (m) => {
   if (!viaRelay()) {
     log("κινητό συνδέθηκε μέσω relay ✓");
     setStatus("Το κινητό συνδέθηκε ✓ (μέσω relay)", "ok");
@@ -172,7 +172,7 @@ function renderLatency() {
   ];
   if (conn?.open) parts.push(`δίκτυο ${isNaN(networkRtt) ? "–" : Math.round(networkRtt)} ms`);
   if (conn?.open && route) parts.push(route);
-  else if (viaRelay()) parts.push("μέσω relay στο ίντερνετ");
+  else if (viaRelay()) parts.push(CONFIG.relayWsUrl ? "μέσω relay (Cloudflare)" : "μέσω δημόσιου relay");
   el.textContent = parts.join(" · ");
   el.style.color = !isNaN(up) && up < 50 ? "#8f8" : "#f88";
 }

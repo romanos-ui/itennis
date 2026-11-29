@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "1.7";
+export const VERSION = "1.8";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -14,6 +14,8 @@ export const CONFIG = {
    */
   peerHost: (import.meta.env.VITE_PEER_HOST as string | undefined) ?? "",
   peerPort: Number(import.meta.env.VITE_PEER_PORT ?? 443),
+  /** Our own relay (Cloudflare Worker), e.g. "wss://itennis-relay.name.workers.dev". Set at build time. */
+  relayWsUrl: (import.meta.env.VITE_RELAY_WS as string | undefined) ?? "",
   /** Public MQTT brokers (secure WebSocket) used as a fallback relay, tried in order. */
   relayUrls: import.meta.env.VITE_RELAY_URL ? [import.meta.env.VITE_RELAY_URL as string] : [
     "wss://broker.emqx.io:8084/mqtt",

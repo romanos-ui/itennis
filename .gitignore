@@ -1,3 +1,6 @@
 node_modules
 dist
 *.zip
+relay/node_modules
+relay/.wrangler
+relay/deploy.log

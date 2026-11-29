@@ -1,4 +1,4 @@
-import mqtt, { type MqttClient } from "mqtt";
+import type { MqttClient } from "mqtt";
 import { CONFIG } from "../config";
 import { log } from "./log";
 
@@ -7,7 +7,63 @@ import { log } from "./log";
  * Used when a direct WebRTC connection can't be made (e.g. phone on mobile data,
  * or a network that blocks device-to-device traffic). Slower than direct, but works anywhere.
  */
-export class Relay {
+export interface RelayLike {
+  open: boolean;
+  start(): void;
+  send(msg: unknown): void;
+}
+
+/** Our own relay (Cloudflare Worker) if configured, otherwise public MQTT brokers. */
+export function makeRelay(room: string, role: "game" | "phone", onMessage: (msg: unknown) => void): RelayLike {
+  return CONFIG.relayWsUrl ? new WsRelay(room, role, onMessage) : new MqttRelay(room, role, onMessage);
+}
+
+/** Fast path: WebSocket to our Cloudflare Worker, which forwards to the other side of the room. */
+export class WsRelay implements RelayLike {
+  private ws: WebSocket | null = null;
+  open = false;
+  private backoff = 500;
+
+  constructor(
+    private room: string,
+    private role: "game" | "phone",
+    private onMessage: (msg: unknown) => void,
+  ) {}
+
+  start() {
+    const url = `${CONFIG.relayWsUrl.replace(/\/$/, "")}/room/${this.room}?role=${this.role}`;
+    log("relay: σύνδεση στο Cloudflare…");
+    const ws = new WebSocket(url);
+    this.ws = ws;
+    ws.onopen = () => {
+      this.open = true;
+      this.backoff = 500;
+      log("relay Cloudflare OK");
+    };
+    ws.onmessage = (e) => {
+      try {
+        this.onMessage(JSON.parse(e.data as string));
+      } catch {
+        /* ignore malformed */
+      }
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      if (this.open) log("relay: η σύνδεση έκλεισε, ξανασυνδέομαι");
+      this.open = false;
+      this.ws = null;
+      setTimeout(() => this.start(), this.backoff);
+      this.backoff = Math.min(this.backoff * 2, 5000);
+    };
+  }
+
+  send(msg: unknown) {
+    if (this.open && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+}
+
+/** Slow fallback: public MQTT brokers (rate-limited, ~10 msg/s). */
+export class MqttRelay implements RelayLike {
   private client: MqttClient | null = null;
   private urlIndex = 0;
   open = false;
@@ -25,7 +81,8 @@ export class Relay {
     return `${CONFIG.relayTopicPrefix}/${this.room}/${this.role === "game" ? "to-phone" : "to-game"}`;
   }
 
-  start() {
+  async start() {
+    const { default: mqtt } = await import("mqtt");
     const url = CONFIG.relayUrls[this.urlIndex % CONFIG.relayUrls.length];
     const host = new URL(url).hostname;
     log(`relay: σύνδεση στο ${host}…`);

@@ -13,6 +13,11 @@ opens a controller page by scanning a QR code and streams its motion sensors to 
   over a WebRTC DataChannel. On the same Wi-Fi this is typically a few ms.
 - No backend: `dist/` is a static site you can host anywhere with HTTPS (Netlify, Vercel, GitHub Pages).
 
+If no direct link opens within 4 s, both sides fall back to a relay: our own Cloudflare Worker
+(`relay/`, one Durable Object per room) when `VITE_RELAY_WS` is set at build time, otherwise
+public MQTT brokers (slow, rate-limited). GitHub Actions deploys the Worker (when the
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets exist) and then the site to GitHub Pages.
+
 ## Run locally
 
 ```bash
