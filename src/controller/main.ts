@@ -283,6 +283,7 @@ startBtn.addEventListener("click", async () => {
 
   startBtn.hidden = true;
   calBtn.hidden = false;
+  $("toss").hidden = false;
   live.hidden = false;
   hint.textContent = "Κράτα το κινητό σαν ρακέτα, σε ουδέτερη θέση, και πάτα «Calibrate».";
 
@@ -307,3 +308,14 @@ function handleGameMsg(msg: GameToController) {
   if (msg.type === "ping") send({ type: "pong", t: msg.t, phoneT: performance.now() });
   else if (msg.type === "vibrate") navigator.vibrate?.(msg.ms);
 }
+
+// ---------- Serve: tap to toss, then swing ----------
+$("toss").addEventListener("pointerdown", () => {
+  const t = performance.now();
+  detector.toss(t);
+  send({ type: "toss", t });
+  navigator.vibrate?.(15);
+});
+setInterval(() => {
+  $("ready").textContent = detector.overheadReady(performance.now()) ? "⬆ Έτοιμο για σερβίς / καρφί: χτύπα!" : "";
+}, 100);

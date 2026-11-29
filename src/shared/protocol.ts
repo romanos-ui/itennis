@@ -69,7 +69,13 @@ export interface PongMsg {
   phoneT: number;
 }
 
-export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg;
+/** The player tapped "toss" on the phone: the next swing is a serve. */
+export interface TossMsg {
+  type: "toss";
+  t: number;
+}
+
+export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg | TossMsg;
 export type GameToController =
   | PingMsg
   | { type: "welcome"; room: string }

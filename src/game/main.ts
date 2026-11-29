@@ -195,6 +195,12 @@ function onMessage(msg: ControllerToGame) {
     case "swing":
       onSwing(msg, false);
       break;
+    case "toss": {
+      const banner = $("swing-banner");
+      banner.innerHTML = "<b>🎾 Μπάλα στον αέρα…</b><span>χτύπα τώρα για σερβίς</span>";
+      log("toss");
+      break;
+    }
     case "calibrate":
       calibration = { ...msg.orientation };
       $("cal-a").textContent = fmt(msg.orientation.alpha);

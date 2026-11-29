@@ -60,9 +60,21 @@ export class SwingDetector {
   private peakMag = 0;
   private cooldownUntil = 0;
   private lastRaised = -Infinity;
+  private tossAt = -Infinity;
+  private startRaised = false;
 
   /** Current |rotationRate| (deg/s), for display. */
   magnitude = 0;
+
+  /** The player tapped "toss": the next swing is a serve, whatever it looks like. */
+  toss(t: number) {
+    this.tossAt = t;
+  }
+
+  /** True while a serve/smash would be recognised (phone raised or ball tossed). */
+  overheadReady(t: number) {
+    return t - this.lastRaised < CONFIG.overhead.raisedWindowMs || t - this.tossAt < CONFIG.overhead.tossWindowMs;
+  }
 
   setCalibration(o: Angles) {
     this.calibration = { ...o };
@@ -73,12 +85,16 @@ export class SwingDetector {
     const mag = Math.hypot(s.rate.alpha, s.rate.beta, s.rate.gamma);
     this.magnitude = mag;
 
-    if (Math.sin(s.orientation.beta * DEG) > Math.sin(CONFIG.overhead.raisedBeta * DEG)) this.lastRaised = s.t;
+    const ov = CONFIG.overhead;
+    const b = s.orientation.beta;
+    const raisedNow = Math.sin(b * DEG) > Math.sin(ov.raisedBeta * DEG) || Math.abs(b) > ov.tippedBackBeta;
+    if (raisedNow) this.lastRaised = s.t;
 
     if (!this.active) {
       if (mag >= sw.startThreshold && s.t >= this.cooldownUntil) {
         this.active = true;
         this.start = s.t;
+        this.startRaised = raisedNow;
         this.peak = s;
         this.peakMag = mag;
       }
@@ -106,10 +122,14 @@ export class SwingDetector {
   private classify(p: MotionSample, peakMag: number, duration: number, power: number): SwingMsg {
     const a = analyse(p.rate, p.orientation);
     const raisedRecently = this.start - this.lastRaised < CONFIG.overhead.raisedWindowMs;
+    const tossed = this.start - this.tossAt < CONFIG.overhead.tossWindowMs;
     let side: SwingMsg["side"];
-    if (raisedRecently && a.verticalAngle < -CONFIG.overhead.minDownAngle) {
+    // Overhead if: ball tossed, or the swing started with the phone up over the head / tipped
+    // back (groundstrokes start with the racket held back, not up), or it chops down after a raise.
+    if (tossed || this.startRaised || (raisedRecently && a.verticalAngle < -CONFIG.overhead.minDownAngle)) {
       side = "overhead";
       this.lastRaised = -Infinity;
+      this.tossAt = -Infinity;
     } else {
       side = Math.sign(a.spinUp || 1) === CONFIG.swing.forehandSign ? "forehand" : "backhand";
     }
