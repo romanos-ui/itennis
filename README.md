@@ -16,7 +16,7 @@ opens a controller page by scanning a QR code and streams its motion sensors to 
 If no direct link opens within 4 s, both sides fall back to a relay: our own Cloudflare Worker
 (`relay/`, one Durable Object per room) when `VITE_RELAY_WS` is set at build time, otherwise
 public MQTT brokers (slow, rate-limited). GitHub Actions deploys the Worker (when the
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets exist) and then the site to GitHub Pages.
+`CLOUDFLARE_API_TOKEN` secret exists) and then the site to GitHub Pages.
 
 ## Run locally
 

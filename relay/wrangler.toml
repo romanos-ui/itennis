@@ -1,5 +1,6 @@
 name = "itennis-relay"
 main = "src/index.ts"
+account_id = "31a5ebedcbd7cc40067b7f6de04c5b14"
 compatibility_date = "2026-11-01"
 
 [[durable_objects.bindings]]
