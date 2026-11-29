@@ -4,6 +4,7 @@ import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
 import type { Angles, ControllerToGame, GameToController, RawMsg, SwingMsg } from "../shared/protocol";
 import { drawRacket } from "./racket";
+import { Tennis } from "./tennis";
 import { makeRoomCode, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 
@@ -196,6 +197,7 @@ function onMessage(msg: ControllerToGame) {
       onSwing(msg, false);
       break;
     case "toss": {
+      tennis.toss(toGameTime(msg.t) / 1000);
       const banner = $("swing-banner");
       banner.innerHTML = "<b>🎾 Μπάλα στον αέρα…</b><span>χτύπα τώρα για σερβίς</span>";
       log("toss");
@@ -307,6 +309,8 @@ const toGameTime = (phoneT: number) => (clockOffset == null ? performance.now() 
 
 function onSwing(ev: SwingMsg, local: boolean) {
   const t = local ? ev.peakTimestamp : toGameTime(ev.peakTimestamp);
+  if (!$("menu").classList.contains("hidden")) startMatch();
+  else tennis.swing(ev.side, ev.power, t / 1000);
   const pct = Math.round(ev.power * 100);
   // In step 3 an overhead becomes a serve or a smash depending on the game situation.
   const name = ev.side === "forehand" ? "Forehand" : ev.side === "backhand" ? "Backhand" : "Σερβίς / Καρφί";
@@ -365,27 +369,61 @@ function drawZones(z: NonNullable<RawMsg["zone"]>) {
 }
 
 // ---------- Keyboard fallback + debug toggle ----------
-// F = forehand, B = backhand, S = serve (power from how long the key was held), D = debug panel.
-const keyDown: Record<string, number> = {};
+// F = forehand, B = backhand, S = overhead, Space = toss, D = debug panels.
 window.addEventListener("keydown", (e) => {
+  if (e.repeat) return;
   const k = e.key.toLowerCase();
-  if (k === "d") return $("debug").classList.toggle("hidden");
-  if ("fbs".includes(k) && !keyDown[k]) keyDown[k] = performance.now();
-});
-window.addEventListener("keyup", (e) => {
-  const k = e.key.toLowerCase();
-  const down = keyDown[k];
-  if (!down) return;
-  delete keyDown[k];
+  if (k === "d") {
+    $("debug").classList.toggle("hidden");
+    $("racket-card").classList.toggle("hidden");
+    return;
+  }
+  if (k === " ") {
+    e.preventDefault();
+    tennis.toss(performance.now() / 1000);
+    return;
+  }
+  if (!"fbs".includes(k)) return;
   const now = performance.now();
-  const power = Math.min(1, (now - down) / 600);
   onSwing({
-    type: "swing", power, side: k === "f" ? "forehand" : k === "b" ? "backhand" : "overhead",
+    type: "swing", power: e.shiftKey ? 1 : 0.7, side: k === "f" ? "forehand" : k === "b" ? "backhand" : "overhead",
     faceAngle: 0, verticalAngle: k === "s" ? -60 : 0, peakTimestamp: now, peakRate: 0, durationMs: 0,
   }, true);
 });
 
+// ---------- The match ----------
+const tennis = new Tennis($<HTMLCanvasElement>("court"), {
+  onHit: (power) => send({ type: "vibrate", ms: Math.round(CONFIG.vibrateMinMs + power * (CONFIG.vibrateMaxMs - CONFIG.vibrateMinMs)) }),
+});
+let difficulty: "easy" | "medium" | "hard" = "medium";
+let sets: 1 | 3 = 1;
+for (const [id, set] of [["opt-diff", (v: string) => (difficulty = v as typeof difficulty)], ["opt-sets", (v: string) => (sets = Number(v) as 1 | 3)]] as const) {
+  $(id).addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest("button");
+    if (!b) return;
+    $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    set(b.dataset.v!);
+  });
+}
+(window as unknown as { tennis: Tennis }).tennis = tennis; // for debugging in the console
+function startMatch() {
+  $("menu").classList.add("hidden");
+  tennis.start(difficulty, sets);
+}
+$("play").addEventListener("click", startMatch);
+let menuShownFor = false;
+
 function frame() {
+  tennis.frame(performance.now());
+  if (tennis.inMenu && $("menu").classList.contains("hidden") && !menuShownFor) {
+    // Match over: bring the menu back after the result has been on screen for a bit.
+    menuShownFor = true;
+    setTimeout(() => {
+      $("menu-title").textContent = "Ξανά;";
+      $("menu").classList.remove("hidden");
+      menuShownFor = false;
+    }, 4000);
+  }
   renderNumbers();
   renderGraph();
   renderRacket();

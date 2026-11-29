@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "2.4";
+export const VERSION = "3.0";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -70,6 +70,8 @@ export const CONFIG = {
     straightUpDeg: 70,
     /** How far back before the swing's peak we look for where the racket came from (ms). */
     lookbackMs: 500,
+    /** A swing against its zone weaker than this (0–1) is a takeaway and ignored; stronger ones count. */
+    takeawayMaxPower: 0.3,
   },
   overhead: {
     /** The phone counts as "raised" when its top points up at least this much (deg above horizontal, from gravity). */
@@ -86,4 +88,34 @@ export const CONFIG = {
   /** Phone vibration on a swing (ms), scaled up with power. Android only. */
   vibrateMinMs: 25,
   vibrateMaxMs: 70,
+  /** Step 3: hitting the ball. Times in seconds, speeds in m/s, distances in metres. */
+  hit: {
+    /** Swing within this of the ideal moment = "Τέλειο!". */
+    perfect: 0.07,
+    /** ...within this = "Καλό". */
+    good: 0.15,
+    /** Further than this early/late = miss. */
+    window: 0.32,
+    /** Extra wait for the swing to arrive over the network before calling it a miss. */
+    latencyGraceS: 0.3,
+    /** How far sideways (m) an early/late shot drifts at the edge of the window. */
+    aimSpread: 4.6,
+    shotSpeedMin: 13,
+    shotSpeedMax: 30,
+    smashSpeed: 34,
+    /** A ball bouncing higher than this (m) can be smashed with an overhead swing. */
+    smashHeight: 2.1,
+    serveSpeedMin: 20,
+    serveSpeedMax: 44,
+    /** Serve timing error (s, from the top of the toss) that becomes a fault. */
+    serveFaultErr: 0.3,
+    /** How fast your player runs to the ball by itself. */
+    runSpeed: 9,
+  },
+  /** The computer opponent per difficulty. */
+  ai: {
+    easy: { label: "Εύκολο", runSpeed: 4.5, reaction: 0.35, reach: 1.1, errorRate: 0.2, shotSpeedMin: 11, shotSpeedMax: 16, lobRate: 0.15, servePower: 0.25, firstServeFault: 0.25, secondServeFault: 0.08 },
+    medium: { label: "Μέτριο", runSpeed: 6, reaction: 0.25, reach: 1.3, errorRate: 0.1, shotSpeedMin: 14, shotSpeedMax: 21, lobRate: 0.12, servePower: 0.5, firstServeFault: 0.18, secondServeFault: 0.05 },
+    hard: { label: "Δύσκολο", runSpeed: 7.5, reaction: 0.15, reach: 1.5, errorRate: 0.05, shotSpeedMin: 18, shotSpeedMax: 27, lobRate: 0.1, servePower: 0.75, firstServeFault: 0.12, secondServeFault: 0.03 },
+  },
 };

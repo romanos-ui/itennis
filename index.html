@@ -8,10 +8,29 @@
   </head>
   <body>
     <header>
-      <h1>iTennis <small>βήμα 2: χτύπημα και ρακέτα · <span id="version"></span></small></h1>
+      <h1>iTennis <small>βήμα 3: ο αγώνας · <span id="version"></span></small></h1>
       <div id="ping" class="ping">ping: –</div>
     </header>
     <main>
+      <section class="card court-card">
+        <div class="court-wrap">
+          <canvas id="court" width="1100" height="640"></canvas>
+          <div id="menu" class="menu">
+            <h2 id="menu-title">Νέος αγώνας</h2>
+            <div class="opts" id="opt-diff">
+              <button data-v="easy">Εύκολο</button><button data-v="medium" class="on">Μέτριο</button><button data-v="hard">Δύσκολο</button>
+            </div>
+            <div class="opts" id="opt-sets">
+              <button data-v="1" class="on">1 σετ</button><button data-v="3">3 σετ</button>
+            </div>
+            <button id="play" class="play-btn">Ξεκίνα ▶</button>
+            <p class="muted">ή κάνε ένα χτύπημα με το κινητό</p>
+            <p class="help">Ο παίκτης σου τρέχει μόνος του. Εσύ χτυπάς τη στιγμή που η μπάλα φτάνει δίπλα του.<br />
+              Νωρίς = η μπάλα πάει αριστερά, αργά = δεξιά (στο forehand). Ψηλή μπάλα + χτύπημα από ψηλά = καρφί.<br />
+              Χωρίς κινητό: F forehand · B backhand · S από ψηλά · Space πέτα την μπάλα · D debug</p>
+          </div>
+        </div>
+      </section>
       <section id="join" class="card">
         <h2>Σκάναρε με το κινητό</h2>
         <canvas id="qr"></canvas>
@@ -20,11 +39,11 @@
         <div id="status" class="status">Σύνδεση με τον server σηματοδότησης…</div>
         <pre id="log" class="log"></pre>
       </section>
-      <section class="card play">
+      <section id="racket-card" class="card play hidden">
         <div id="swing-banner" class="swing-banner"><b>Κούνα το κινητό σαν ρακέτα</b><span>χωρίς κινητό: F / B / S (κράτα πατημένο για δύναμη) · D: debug</span></div>
         <canvas id="racket" width="700" height="460"></canvas>
       </section>
-      <section id="debug" class="card data">
+      <section id="debug" class="card data hidden">
         <h2>Δεδομένα αισθητήρων <span id="device" class="muted"></span></h2>
         <table>
           <thead><tr><th></th><th>x / α</th><th>y / β</th><th>z / γ</th></tr></thead>

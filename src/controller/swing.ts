@@ -208,10 +208,15 @@ export class SwingDetector {
         // Forehand comes from the right (for a right-hander) and must swing towards the left.
         side = fromRight === fh > 0 ? "forehand" : "backhand";
         const expectedSpin = side === "forehand" ? fh : -fh;
-        if (Math.sign(a.spinUp) !== expectedSpin) return null; // racket going back, not a shot
+        if (Math.sign(a.spinUp) !== expectedSpin) {
+          // Zone and spin disagree. A gentle one is the racket being taken back: ignore it.
+          // A strong one is a real shot whose zone we misread: trust the spin direction.
+          if (power < CONFIG.zones.takeawayMaxPower) return null;
+          side = Math.sign(a.spinUp) === fh ? "forehand" : "backhand";
+        }
       } else {
         // From the centre: go by the spin direction, but only for a clear sideways swing.
-        if (Math.abs(a.spinUp) < 0.5 * peakMag) return null;
+        if (Math.abs(a.spinUp) < 0.3 * peakMag) return null;
         side = Math.sign(a.spinUp) === fh ? "forehand" : "backhand";
       }
     }

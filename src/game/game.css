@@ -38,3 +38,17 @@ td { min-width: 90px; }
 .swing-banner.flash b { animation: pop 0.5s ease-out; }
 @keyframes pop { from { transform: scale(1.4); color: #fff; } to { transform: scale(1); } }
 .hidden { display: none; }
+
+.court-card { flex: 1 1 100%; padding: 12px; }
+.court-wrap { position: relative; max-width: 1100px; margin: 0 auto; }
+#court { width: 100%; aspect-ratio: 1100 / 640; border-radius: 10px; display: block; }
+.menu { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; background: rgba(5, 25, 18, 0.72); border-radius: 10px; text-align: center; }
+.menu h2 { font-size: 34px; margin: 0; }
+.opts { display: flex; gap: 8px; }
+.opts button, .play-btn { font: inherit; font-size: 18px; padding: 10px 18px; border-radius: 8px; border: 2px solid #d7f34a55;
+  background: #0006; color: #fff; cursor: pointer; }
+.opts button.on { background: #d7f34a; color: #111; border-color: #d7f34a; }
+.play-btn { font-size: 24px; font-weight: bold; background: #2a7a3a; border-color: #69db7c; padding: 12px 36px; }
+.help { font-size: 14px; opacity: 0.8; line-height: 1.6; max-width: 720px; }
+.menu.hidden { display: none; }
