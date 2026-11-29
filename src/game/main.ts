@@ -2,7 +2,8 @@ import Peer, { type DataConnection } from "peerjs";
 import QRCode from "qrcode";
 import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
-import type { ControllerToGame, GameToController, RawMsg } from "../shared/protocol";
+import type { Angles, ControllerToGame, GameToController, RawMsg, ServeMsg, SwingMsg } from "../shared/protocol";
+import { drawRacket } from "./racket";
 import { makeRoomCode, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 
@@ -191,7 +192,12 @@ function onMessage(msg: ControllerToGame) {
     case "pong":
       onPong(msg.t, msg.phoneT);
       break;
+    case "swing":
+    case "serve":
+      onSwing(msg, false);
+      break;
     case "calibrate":
+      calibration = { ...msg.orientation };
       $("cal-a").textContent = fmt(msg.orientation.alpha);
       $("cal-b").textContent = fmt(msg.orientation.beta);
       $("cal-g").textContent = fmt(msg.orientation.gamma);
@@ -251,10 +257,26 @@ function renderGraph() {
   while (history.length && history[0].t < now - span) history.shift();
 
   g.clearRect(0, 0, w, h);
-  const max = 720; // deg/s shown at the top/bottom edge
+  const max = CONFIG.swing.fullPowerRate; // deg/s shown at the top/bottom edge
   const y = (v: number) => h / 2 - (v / max) * (h / 2);
   g.strokeStyle = "#ffffff22";
   g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+  // Swing threshold (applies to the white magnitude line).
+  g.setLineDash([6, 6]);
+  g.strokeStyle = "#ffffff88";
+  g.beginPath(); g.moveTo(0, y(CONFIG.swing.startThreshold)); g.lineTo(w, y(CONFIG.swing.startThreshold)); g.stroke();
+  g.setLineDash([]);
+  // Swing markers at the peak time.
+  while (swingMarks.length && swingMarks[0].t < now - span) swingMarks.shift();
+  for (const s of swingMarks) {
+    const px = w - ((now - s.t) / span) * w;
+    g.strokeStyle = "#d7f34a";
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(px, 0); g.lineTo(px, h); g.stroke();
+    g.fillStyle = "#d7f34a";
+    g.font = "12px system-ui";
+    g.fillText(s.label, px + 4, 14);
+  }
 
   const series: [keyof (typeof history)[0], string][] = [["a", "#ff6b6b"], ["b", "#4dabf7"], ["g", "#ffd43b"], ["m", "#ffffff"]];
   for (const [key, color] of series) {
@@ -270,9 +292,73 @@ function renderGraph() {
   }
 }
 
+// ---------- Swings + racket ----------
+let calibration: Angles = { alpha: 0, beta: 0, gamma: 0 };
+const swingMarks: { t: number; label: string }[] = [];
+let flashUntil = 0;
+
+/** Phone clock → game clock (falls back to "now" until the clocks are lined up). */
+const toGameTime = (phoneT: number) => (clockOffset == null ? performance.now() : phoneT - clockOffset);
+
+function onSwing(ev: SwingMsg | ServeMsg, local: boolean) {
+  const t = local ? ev.peakTimestamp : toGameTime(ev.peakTimestamp);
+  const pct = Math.round(ev.power * 100);
+  const label = ev.type === "serve" ? `ΣΕΡΒΙΣ ${pct}%` : `${ev.side === "forehand" ? "Forehand" : "Backhand"} ${pct}%`;
+  swingMarks.push({ t, label });
+  flashUntil = performance.now() + 400;
+  const lag = Math.round(performance.now() - t);
+  const detail =
+    ev.type === "serve"
+      ? `${ev.peakRate}°/s`
+      : `face ${ev.faceAngle}° · ύψος ${ev.verticalAngle}° · ${ev.peakRate}°/s · ${ev.durationMs}ms`;
+  const banner = $("swing-banner");
+  banner.innerHTML = `<b>${label}</b><span>${detail}${local ? " · πληκτρολόγιο" : ` · έφτασε ${lag}ms μετά`}</span>`;
+  banner.classList.remove("flash");
+  void banner.offsetWidth;
+  banner.classList.add("flash");
+  log(`${label} (${detail})`);
+}
+
+const racketCanvas = $<HTMLCanvasElement>("racket");
+const rc = racketCanvas.getContext("2d")!;
+let mouseYaw = 0;
+racketCanvas.addEventListener("mousemove", (e) => {
+  const r = racketCanvas.getBoundingClientRect();
+  mouseYaw = ((e.clientX - r.left) / r.width - 0.5) * 140;
+});
+
+function renderRacket() {
+  const flash = Math.max(0, (flashUntil - performance.now()) / 400);
+  const o: Angles = latest ? latest.orientation : { alpha: -mouseYaw, beta: 0, gamma: 0 };
+  drawRacket(rc, o, latest ? calibration : { alpha: 0, beta: 0, gamma: 0 }, flash);
+}
+
+// ---------- Keyboard fallback + debug toggle ----------
+// F = forehand, B = backhand, S = serve (power from how long the key was held), D = debug panel.
+const keyDown: Record<string, number> = {};
+window.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if (k === "d") return $("debug").classList.toggle("hidden");
+  if ("fbs".includes(k) && !keyDown[k]) keyDown[k] = performance.now();
+});
+window.addEventListener("keyup", (e) => {
+  const k = e.key.toLowerCase();
+  const down = keyDown[k];
+  if (!down) return;
+  delete keyDown[k];
+  const now = performance.now();
+  const power = Math.min(1, (now - down) / 600);
+  if (k === "s") onSwing({ type: "serve", power, peakTimestamp: now, peakRate: 0 }, true);
+  else onSwing({
+    type: "swing", power, side: k === "f" ? "forehand" : "backhand",
+    faceAngle: 0, verticalAngle: 0, peakTimestamp: now, peakRate: 0, durationMs: 0,
+  }, true);
+});
+
 function frame() {
   renderNumbers();
   renderGraph();
+  renderRacket();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "1.8";
+export const VERSION = "2.0";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -31,4 +31,46 @@ export const CONFIG = {
   pingIntervalMs: 500,
   /** Seconds of rotation-rate history shown in the live graph. */
   graphSeconds: 4,
+
+  // ---------- Swing detection (runs on the phone) ----------
+  swing: {
+    /** A swing starts when |rotationRate| goes above this (deg/s). */
+    startThreshold: 300,
+    /** ...and ends when it drops below this (deg/s). */
+    endThreshold: 150,
+    /** Report the swing once speed falls below this fraction of its peak. */
+    peakDropRatio: 0.6,
+    /** |rotationRate| that counts as full power (deg/s). */
+    fullPowerRate: 1500,
+    /** Ignore spikes shorter than this (ms). */
+    minDurationMs: 40,
+    /** Force-finish a swing after this long (ms). */
+    maxDurationMs: 600,
+    /** No new swing for this long after one ends (ms). */
+    cooldownMs: 250,
+    /**
+     * Which sign of rotation around the phone's long axis (rotationRate.gamma) is a forehand.
+     * Flip to -1 for left-handed players or if forehand/backhand come out swapped.
+     */
+    forehandSign: 1,
+    /** Flip to -1 if low-to-high swings come out as negative verticalAngle. */
+    verticalSign: 1,
+  },
+
+  // ---------- Serve detection (runs on the phone) ----------
+  serve: {
+    /** Phone counts as "raised" when tilted up this many degrees past the calibrated position. */
+    raiseDegrees: 45,
+    /** A downward swing must start within this long after the raise (ms). */
+    raiseWindowMs: 1500,
+    /** The swing counts as overhead if rotation around the short axis (beta) dominates by this ratio. */
+    dominance: 1.2,
+    /** Flip to -1 if serves are not detected because the downward rotation has the other sign. */
+    downSign: 1,
+  },
+
+  // ---------- Feedback ----------
+  /** Phone vibration on a swing (ms), scaled up with power. Android only. */
+  vibrateMinMs: 25,
+  vibrateMaxMs: 70,
 };

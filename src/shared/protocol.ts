@@ -25,6 +25,32 @@ export interface RawMsg {
   motionHz: number;
 }
 
+export type Angles = { alpha: number; beta: number; gamma: number };
+
+/** A detected swing. Times are the phone's performance.now(). */
+export interface SwingMsg {
+  type: "swing";
+  /** 0–1, from the peak rotation speed. */
+  power: number;
+  side: "forehand" | "backhand";
+  /** Racket face roll at the peak, relative to calibration (deg). + = open face. */
+  faceAngle: number;
+  /** Swing direction up/down at the peak (deg). + = low-to-high (lob), − = high-to-low. */
+  verticalAngle: number;
+  /** When the swing was fastest (phone clock). */
+  peakTimestamp: number;
+  /** Peak |rotationRate| (deg/s), for tuning. */
+  peakRate: number;
+  durationMs: number;
+}
+
+export interface ServeMsg {
+  type: "serve";
+  power: number;
+  peakTimestamp: number;
+  peakRate: number;
+}
+
 export interface HelloMsg {
   type: "hello";
   userAgent: string;
@@ -48,5 +74,9 @@ export interface PongMsg {
   phoneT: number;
 }
 
-export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg;
-export type GameToController = PingMsg | { type: "welcome"; room: string };
+export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg | ServeMsg;
+export type GameToController =
+  | PingMsg
+  | { type: "welcome"; room: string }
+  /** Ask the phone to vibrate, e.g. when the ball is actually hit (Android only). */
+  | { type: "vibrate"; ms: number };

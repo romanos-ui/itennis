@@ -8,7 +8,7 @@
   </head>
   <body>
     <header>
-      <h1>iTennis <small>βήμα 1: σύνδεση κινητού · <span id="version"></span></small></h1>
+      <h1>iTennis <small>βήμα 2: χτύπημα και ρακέτα · <span id="version"></span></small></h1>
       <div id="ping" class="ping">ping: –</div>
     </header>
     <main>
@@ -20,7 +20,11 @@
         <div id="status" class="status">Σύνδεση με τον server σηματοδότησης…</div>
         <pre id="log" class="log"></pre>
       </section>
-      <section class="card data">
+      <section class="card play">
+        <div id="swing-banner" class="swing-banner"><b>Κούνα το κινητό σαν ρακέτα</b><span>χωρίς κινητό: F / B / S (κράτα πατημένο για δύναμη) · D: debug</span></div>
+        <canvas id="racket" width="700" height="460"></canvas>
+      </section>
+      <section id="debug" class="card data">
         <h2>Δεδομένα αισθητήρων <span id="device" class="muted"></span></h2>
         <table>
           <thead><tr><th></th><th>x / α</th><th>y / β</th><th>z / γ</th></tr></thead>

@@ -1,9 +1,10 @@
 import Peer, { type DataConnection } from "peerjs";
 import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
-import type { CalibrateMsg, ControllerToGame, GameToController, RawMsg, Vec3 } from "../shared/protocol";
+import type { CalibrateMsg, ControllerToGame, GameToController, RawMsg, ServeMsg, SwingMsg, Vec3 } from "../shared/protocol";
 import { normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
+import { SwingDetector } from "./swing";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const startBtn = $<HTMLButtonElement>("start");
@@ -56,6 +57,29 @@ function onMotion(e: DeviceMotionEvent) {
   state.acceleration = vec(e.acceleration);
   state.accelerationIncludingGravity = vec(e.accelerationIncludingGravity);
   state.motionInterval = e.interval;
+
+  const ev = detector.update({ t: performance.now(), rate: state.rotationRate, orientation: state.orientation });
+  if (ev) onSwing(ev);
+}
+
+// ---------- Swing / serve detection ----------
+const detector = new SwingDetector();
+let lastSwingText = "";
+function onSwing(ev: SwingMsg | ServeMsg) {
+  send(ev);
+  const ms = CONFIG.vibrateMinMs + ev.power * (CONFIG.vibrateMaxMs - CONFIG.vibrateMinMs);
+  navigator.vibrate?.(Math.round(ms));
+  const pct = Math.round(ev.power * 100);
+  lastSwingText =
+    ev.type === "serve"
+      ? `ΣΕΡΒΙΣ ${pct}%`
+      : `${ev.side === "forehand" ? "FOREHAND" : "BACKHAND"} ${pct}% · face ${ev.faceAngle}° · ύψος ${ev.verticalAngle}°`;
+  log(lastSwingText);
+  const el = $("swing");
+  el.textContent = lastSwingText;
+  el.classList.remove("flash");
+  void el.offsetWidth; // restart the CSS animation
+  el.classList.add("flash");
 }
 
 function onOrientation(e: DeviceOrientationEvent) {
@@ -129,7 +153,7 @@ function startRelay() {
       log("συνδέθηκε με την οθόνη μέσω relay ✓");
       setStatus(`Συνδέθηκε με την οθόνη ${room} ✓ (relay)`, "ok");
     }
-    if (msg.type === "ping") send({ type: "pong", t: msg.t, phoneT: performance.now() });
+    handleGameMsg(msg);
   });
   relay.start();
   // Announce ourselves so the screen notices us even before sensor data starts.
@@ -199,7 +223,7 @@ serialization: "json", reliable: true });
   });
   c.on("data", (d) => {
     const msg = d as GameToController;
-    if (msg.type === "ping") send({ type: "pong", t: msg.t, phoneT: performance.now() });
+    handleGameMsg(msg);
   });
   c.on("close", () => {
     if (conn !== c) return;
@@ -272,6 +296,7 @@ startBtn.addEventListener("click", async () => {
 
 calBtn.addEventListener("click", () => {
   const msg: CalibrateMsg = { type: "calibrate", orientation: { ...state.orientation } };
+  detector.setCalibration(state.orientation);
   send(msg);
   navigator.vibrate?.(40);
   hint.textContent = "Έγινε calibrate ✓ (μπορείς να το ξαναπατήσεις όποτε θέλεις)";
@@ -279,3 +304,8 @@ calBtn.addEventListener("click", () => {
 
 // Connect to the screen as soon as the page opens (sensors start only after "Έναρξη").
 if (room) connect();
+
+function handleGameMsg(msg: GameToController) {
+  if (msg.type === "ping") send({ type: "pong", t: msg.t, phoneT: performance.now() });
+  else if (msg.type === "vibrate") navigator.vibrate?.(msg.ms);
+}
