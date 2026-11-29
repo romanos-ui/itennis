@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "2.2";
+export const VERSION = "2.3";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -59,16 +59,14 @@ export const CONFIG = {
 
   // ---------- Overhead: serve or smash (runs on the phone) ----------
   overhead: {
-    /** The phone counts as "raised" when its top points up at least this much (deg above horizontal)... */
-    raisedBeta: 65,
-    /** ...or when it's tipped back past vertical / upside down (|beta| above this), as in a serve's backswing. */
-    tippedBackBeta: 100,
+    /** The phone counts as "raised" when its top points up at least this much (deg above horizontal, from gravity). */
+    raisedDeg: 50,
     /** After tapping "toss" on the phone, the next swing within this long is a serve (ms). */
     tossWindowMs: 2500,
     /** The downward swing must start within this long after the phone was raised (ms). */
     raisedWindowMs: 1500,
     /** ...and the racket head must be moving down at least this steeply at the peak (deg). */
-    minDownAngle: 15,
+    minDownAngle: 20,
   },
 
   // ---------- Feedback ----------

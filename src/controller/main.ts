@@ -58,11 +58,31 @@ function onMotion(e: DeviceMotionEvent) {
   state.accelerationIncludingGravity = vec(e.accelerationIncludingGravity);
   state.motionInterval = e.interval;
 
-  const ev = detector.update({ t: performance.now(), rate: state.rotationRate, orientation: state.orientation });
+  const ev = detector.update({ t: performance.now(), rate: state.rotationRate, orientation: state.orientation, up: gravityUp(e) });
   if (ev) onSwing(ev);
 }
 
 // ---------- Swing / serve detection ----------
+// iPhones report the accelerometer with the opposite sign to Android.
+const gSign = /iPhone|iPad|iPod/.test(navigator.userAgent) ? -1 : 1;
+let gLow: [number, number, number] | null = null;
+/** Unit "up" vector in phone axes from gravity (accel with gravity minus the user's own accel). */
+function gravityUp(e: DeviceMotionEvent): [number, number, number] | undefined {
+  const g = e.accelerationIncludingGravity;
+  if (!g || g.x == null || g.y == null || g.z == null) return undefined;
+  const a = e.acceleration;
+  let v: [number, number, number];
+  if (a && a.x != null && a.y != null && a.z != null) v = [g.x - a.x, g.y - (a.y ?? 0), g.z - (a.z ?? 0)];
+  else {
+    // No separate user acceleration: smooth the raw reading instead.
+    const raw: [number, number, number] = [g.x, g.y, g.z];
+    gLow = gLow ? (gLow.map((p, i) => p + 0.1 * (raw[i] - p)) as [number, number, number]) : raw;
+    v = gLow;
+  }
+  const n = Math.hypot(...v);
+  if (n < 3) return undefined;
+  return [(gSign * v[0]) / n, (gSign * v[1]) / n, (gSign * v[2]) / n];
+}
 const detector = new SwingDetector();
 let lastSwingText = "";
 function onSwing(ev: SwingMsg) {

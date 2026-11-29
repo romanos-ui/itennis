@@ -9,6 +9,12 @@ export interface MotionSample {
   rate: Angles;
   /** deg, from deviceorientation */
   orientation: Angles;
+  /**
+   * Which way is up, as a unit vector in the phone's own axes, measured from gravity
+   * (accelerometer). Much steadier than the orientation angles, which jump around when the
+   * phone is held sideways like a racket (gamma near ±90°).
+   */
+  up?: [number, number, number];
 }
 
 const DEG = Math.PI / 180;
@@ -26,10 +32,14 @@ const DEG = Math.PI / 180;
  *  - The phone top points up when up.y = sinβ is large: that's the "raised" position before
  *    a serve or smash.
  */
-export function analyse(rate: Angles, o: Angles) {
+export function upFromOrientation(o: Angles): [number, number, number] {
   const cb = Math.cos(o.beta * DEG), sb = Math.sin(o.beta * DEG);
   const cg = Math.cos(o.gamma * DEG), sg = Math.sin(o.gamma * DEG);
-  const up = [-cb * sg, sb, cb * cg];
+  return [-cb * sg, sb, cb * cg];
+}
+
+export function analyse(rate: Angles, o: Angles, upVec?: [number, number, number]) {
+  const up = upVec ?? upFromOrientation(o);
   const w = [rate.beta, rate.gamma, rate.alpha];
   const spinUp = w[0] * up[0] + w[1] * up[1] + w[2] * up[2];
   const head = [-w[2], 0, w[0]];
@@ -38,7 +48,7 @@ export function analyse(rate: Angles, o: Angles) {
   return {
     spinUp,
     verticalAngle: (Math.asin(clamp(headUp / headSpeed, -1, 1)) * 180) / Math.PI,
-    topUp: sb,
+    topUp: up[1],
   };
 }
 
@@ -61,7 +71,6 @@ export class SwingDetector {
   private cooldownUntil = 0;
   private lastRaised = -Infinity;
   private tossAt = -Infinity;
-  private startRaised = false;
 
   /** Current |rotationRate| (deg/s), for display. */
   magnitude = 0;
@@ -86,15 +95,15 @@ export class SwingDetector {
     this.magnitude = mag;
 
     const ov = CONFIG.overhead;
-    const b = s.orientation.beta;
-    const raisedNow = Math.sin(b * DEG) > Math.sin(ov.raisedBeta * DEG) || Math.abs(b) > ov.tippedBackBeta;
-    if (raisedNow) this.lastRaised = s.t;
+    const up = s.up ?? upFromOrientation(s.orientation);
+    // Only count "raised" while the phone is fairly still, so a fast groundstroke whose
+    // follow-through ends high doesn't arm the serve.
+    if (up[1] > Math.sin(ov.raisedDeg * DEG) && mag < CONFIG.swing.startThreshold) this.lastRaised = s.t;
 
     if (!this.active) {
       if (mag >= sw.startThreshold && s.t >= this.cooldownUntil) {
         this.active = true;
         this.start = s.t;
-        this.startRaised = raisedNow;
         this.peak = s;
         this.peakMag = mag;
       }
@@ -120,13 +129,12 @@ export class SwingDetector {
   }
 
   private classify(p: MotionSample, peakMag: number, duration: number, power: number): SwingMsg {
-    const a = analyse(p.rate, p.orientation);
+    const a = analyse(p.rate, p.orientation, p.up);
     const raisedRecently = this.start - this.lastRaised < CONFIG.overhead.raisedWindowMs;
     const tossed = this.start - this.tossAt < CONFIG.overhead.tossWindowMs;
     let side: SwingMsg["side"];
-    // Overhead if: ball tossed, or the swing started with the phone up over the head / tipped
-    // back (groundstrokes start with the racket held back, not up), or it chops down after a raise.
-    if (tossed || this.startRaised || (raisedRecently && a.verticalAngle < -CONFIG.overhead.minDownAngle)) {
+    // Overhead if the ball was tossed, or the phone was held up high and then swung downward.
+    if (tossed || (raisedRecently && a.verticalAngle < -CONFIG.overhead.minDownAngle)) {
       side = "overhead";
       this.lastRaised = -Infinity;
       this.tossAt = -Infinity;
