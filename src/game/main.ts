@@ -310,7 +310,7 @@ const toGameTime = (phoneT: number) => (clockOffset == null ? performance.now() 
 function onSwing(ev: SwingMsg, local: boolean) {
   const t = local ? ev.peakTimestamp : toGameTime(ev.peakTimestamp);
   if (!$("menu").classList.contains("hidden")) startMatch();
-  else tennis.swing(ev.side, ev.power, t / 1000);
+  else tennis.swing(ev.side, ev.power, t / 1000, local ? { keyboard: true } : { vert: ev.verticalAngle, rate: ev.peakRate, ms: ev.durationMs, lagMs: Math.round(performance.now() - t) });
   const pct = Math.round(ev.power * 100);
   // In step 3 an overhead becomes a serve or a smash depending on the game situation.
   const name = ev.side === "forehand" ? "Forehand" : ev.side === "backhand" ? "Backhand" : "Σερβίς / Καρφί";
@@ -411,6 +411,74 @@ function startMatch() {
   tennis.start(difficulty, sets);
 }
 $("play").addEventListener("click", startMatch);
+
+// ---------- Sound, stats, report ----------
+const sfx = tennis.sfx;
+const unlock = () => sfx.unlock();
+window.addEventListener("pointerdown", unlock);
+window.addEventListener("keydown", unlock);
+sfx.startMusic(); // menu tune, starts after the first click
+const muteBtn = $("mute");
+const showMute = () => (muteBtn.textContent = sfx.muted ? "🔇 Χωρίς ήχο" : "🔊 Ήχος");
+showMute();
+muteBtn.addEventListener("click", () => {
+  sfx.toggleMute();
+  showMute();
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() === "m") {
+    sfx.toggleMute();
+    showMute();
+  }
+});
+setInterval(() => {
+  $("sound-hint").textContent = !sfx.muted && !sfx.ready ? "κάνε ένα κλικ στη σελίδα για να ακούγεται ο ήχος" : "";
+}, 500);
+
+function reportText() {
+  return tennis.report(`v${VERSION} · ${new Date().toLocaleString("el-GR")} · ${$("ping").textContent} · ${$("device").textContent}`);
+}
+$("copy-report").addEventListener("click", async () => {
+  const text = reportText();
+  const ta = $<HTMLTextAreaElement>("report-text");
+  ta.value = text;
+  try {
+    await navigator.clipboard.writeText(text);
+    $("copy-msg").textContent = "✓ Αντιγράφηκε. Επικόλλησέ το στο chat με τον Claude.";
+    ta.classList.add("hidden");
+  } catch {
+    // Clipboard blocked: show the text so it can be copied by hand.
+    ta.classList.remove("hidden");
+    ta.select();
+    $("copy-msg").textContent = "Πάτα Ctrl+C για αντιγραφή.";
+  }
+});
+
+function showStats() {
+  const s = tennis.stats();
+  if (!s.swings) return;
+  const box = $("stats");
+  const cell = (label: string, v: string | number) => `<span>${label}</span><b>${v}</b>`;
+  box.innerHTML = [
+    cell("Πόντοι", `${s.pointsWon} - ${s.pointsLost}`),
+    cell("Χτυπήματα", `${s.hits} / ${s.swings}`),
+    cell("Τέλειο", s.perfect),
+    cell("Καλό", s.good),
+    cell("Νωρίς", s.early),
+    cell("Αργά", s.late),
+    cell("Μέσο timing", `${s.avgErrMs > 0 ? "+" : ""}${s.avgErrMs} ms ${s.avgErrMs < -30 ? "(νωρίς)" : s.avgErrMs > 30 ? "(αργά)" : ""}`),
+    cell("Δεν χτύπησες", s.noSwing),
+    cell("Forehand", s.forehand),
+    cell("Backhand", s.backhand),
+    cell("Καρφιά", s.smash),
+    cell("Winners", s.winners),
+    cell("Άσοι", s.aces),
+    cell("Πιο γρήγορο σερβίς", s.fastestServe ? `${s.fastestServe} km/h` : "-"),
+    cell("Λάθη σερβίς", s.faults),
+    cell("Διπλά λάθη", s.doubleFaults),
+  ].join("");
+  box.classList.remove("hidden");
+}
 let menuShownFor = false;
 
 function frame() {
@@ -420,6 +488,8 @@ function frame() {
     menuShownFor = true;
     setTimeout(() => {
       $("menu-title").textContent = "Ξανά;";
+      showStats();
+      sfx.startMusic();
       $("menu").classList.remove("hidden");
       menuShownFor = false;
     }, 4000);

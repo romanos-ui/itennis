@@ -8,7 +8,7 @@
   </head>
   <body>
     <header>
-      <h1>iTennis <small>βήμα 3: ο αγώνας · <span id="version"></span></small></h1>
+      <h1>iTennis <small>βήμα 3–4: ο αγώνας · <span id="version"></span></small></h1>
       <div id="ping" class="ping">ping: –</div>
     </header>
     <main>
@@ -23,6 +23,7 @@
             <div class="opts" id="opt-sets">
               <button data-v="1" class="on">1 σετ</button><button data-v="3">3 σετ</button>
             </div>
+            <div id="stats" class="stats-box hidden"></div>
             <button id="play" class="play-btn">Ξεκίνα ▶</button>
             <p class="muted">ή κάνε ένα χτύπημα με το κινητό</p>
             <p class="help">Ο παίκτης σου τρέχει μόνος του. Εσύ χτυπάς τη στιγμή που η μπάλα φτάνει δίπλα του.<br />
@@ -30,6 +31,13 @@
               Χωρίς κινητό: F forehand · B backhand · S από ψηλά · Space πέτα την μπάλα · D debug</p>
           </div>
         </div>
+        <div class="toolbar">
+          <button id="copy-report">📋 Αντιγραφή αναφοράς για τον Claude</button>
+          <button id="mute">🔊 Ήχος</button>
+          <span id="sound-hint" class="muted"></span>
+          <span id="copy-msg" class="muted"></span>
+        </div>
+        <textarea id="report-text" class="hidden" readonly></textarea>
       </section>
       <section id="join" class="card">
         <h2>Σκάναρε με το κινητό</h2>
