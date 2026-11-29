@@ -59,3 +59,12 @@ td { min-width: 90px; }
 .stats-box { display: grid; grid-template-columns: repeat(4, auto); gap: 6px 22px; background: #0008; padding: 12px 18px; border-radius: 10px; font-size: 15px; text-align: left; }
 .stats-box.hidden { display: none; }
 .stats-box b { color: #d7f34a; }
+#p2 { text-align: center; width: 320px; }
+#p2.highlight { outline: 2px solid #ff8787; }
+#qr2 { background: #fff; border-radius: 8px; width: 200px; height: 200px; }
+.friend { display: flex; gap: 6px; margin: 6px 0; }
+.friend input { flex: 1; min-width: 0; font-size: 12px; padding: 6px; border-radius: 6px; border: 0; }
+.friend button { font: inherit; font-size: 13px; border-radius: 6px; border: 0; padding: 6px 8px; cursor: pointer; }
+.small { font-size: 12px; }
+#remote-wait.hidden { display: none; }
+.opts.hidden { display: none; }

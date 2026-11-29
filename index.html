@@ -17,6 +17,9 @@
           <canvas id="court" width="1100" height="640"></canvas>
           <div id="menu" class="menu">
             <h2 id="menu-title">Νέος αγώνας</h2>
+            <div class="opts" id="opt-mode">
+              <button data-v="cpu" class="on">🤖 Με τον υπολογιστή</button><button data-v="2p">👥 2 παίκτες</button>
+            </div>
             <div class="opts" id="opt-diff">
               <button data-v="easy">Εύκολο</button><button data-v="medium" class="on">Μέτριο</button><button data-v="hard">Δύσκολο</button>
             </div>
@@ -29,6 +32,13 @@
             <p class="help">Ο παίκτης σου τρέχει μόνος του. Εσύ χτυπάς τη στιγμή που η μπάλα φτάνει δίπλα του.<br />
               Νωρίς = η μπάλα πάει αριστερά, αργά = δεξιά (στο forehand). Ψηλή μπάλα + χτύπημα από ψηλά = καρφί.<br />
               Χωρίς κινητό: F forehand · B backhand · S από ψηλά · Space πέτα την μπάλα · D debug</p>
+          </div>
+          <div id="remote-wait" class="menu hidden">
+            <h2>Αγώνας με φίλο</h2>
+            <p id="remote-wait-text">Περιμένω τον φίλο σου να ξεκινήσει τον αγώνα…</p>
+            <div id="remote-status" class="status">Σύνδεση…</div>
+            <p class="help">Σκάναρε το QR κάτω αριστερά με το κινητό σου και πάτα «Έναρξη» και «Calibrate».<br />
+              Εσύ είσαι ο Παίκτης 2 (κόκκινος) και βλέπεις το γήπεδο από τη δική σου πλευρά.</p>
           </div>
         </div>
         <div class="toolbar">
@@ -46,6 +56,15 @@
         <a id="url" class="url" target="_blank"></a>
         <div id="status" class="status">Σύνδεση με τον server σηματοδότησης…</div>
         <pre id="log" class="log"></pre>
+      </section>
+      <section id="p2" class="card p2">
+        <h2>Παίκτης 2</h2>
+        <p class="muted">Δεύτερο κινητό στην ίδια οθόνη:</p>
+        <canvas id="qr2"></canvas>
+        <p class="muted">ή φίλος από τον δικό του υπολογιστή: στείλε του αυτό το link</p>
+        <div class="friend"><input id="friend-link" readonly /><button id="copy-friend">📋 Αντιγραφή</button></div>
+        <div id="p2-status" class="status">Περιμένω τον Παίκτη 2…</div>
+        <p class="muted small">Χωρίς κινητό: J forehand · K backhand · L από ψηλά · Enter μπάλα</p>
       </section>
       <section id="racket-card" class="card play hidden">
         <div id="swing-banner" class="swing-banner"><b>Κούνα το κινητό σαν ρακέτα</b><span>χωρίς κινητό: F / B / S (κράτα πατημένο για δύναμη) · D: debug</span></div>

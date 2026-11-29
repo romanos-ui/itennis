@@ -51,6 +51,8 @@ export interface SwingMsg {
 export interface HelloMsg {
   type: "hello";
   userAgent: string;
+  /** Sent by a friend's game screen (online match) instead of a phone. */
+  screen?: boolean;
 }
 
 export interface CalibrateMsg {
@@ -81,5 +83,7 @@ export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | Swin
 export type GameToController =
   | PingMsg
   | { type: "welcome"; room: string }
+  /** Online match: the host's game state, for the friend's screen (see Snapshot in game/tennis.ts). */
+  | { type: "state"; s: unknown }
   /** Ask the phone to vibrate, e.g. when the ball is actually hit (Android only). */
   | { type: "vibrate"; ms: number };

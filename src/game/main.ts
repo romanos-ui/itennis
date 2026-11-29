@@ -4,20 +4,25 @@ import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
 import type { Angles, ControllerToGame, GameToController, RawMsg, SwingMsg } from "../shared/protocol";
 import { drawRacket } from "./racket";
-import { Tennis } from "./tennis";
-import { makeRoomCode, peerIdForRoom, peerOptions } from "../shared/room";
+import { Tennis, type Snapshot } from "./tennis";
+import { HostLink, PhoneLink } from "./link";
+import { makeRoomCode, normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const room = makeRoomCode();
+/** Online match: this screen belongs to the friend who opened the host's link (?join=CODE). */
+const joinRoom = normalizeRoom(new URLSearchParams(location.search).get("join") ?? "");
+const isRemote = joinRoom.length > 0;
 $("version").textContent = `v${VERSION}`;
 log(`έκδοση ${VERSION}, δωμάτιο ${room}`);
 $("room").textContent = room;
 
 // ---------- Controller URL + QR ----------
-function controllerUrl(): string {
-  const url = new URL(`controller/?room=${room}`, location.href);
+function controllerUrl(forRoom = room): string {
+  const url = new URL(`controller/?room=${forRoom}`, location.href);
+  url.search = `?room=${forRoom}`;
   // On https://localhost the phone can't reach "localhost", so use the LAN IP instead.
   if ((url.hostname === "localhost" || url.hostname === "127.0.0.1") && __LAN_IP__) {
     url.hostname = __LAN_IP__;
@@ -197,7 +202,8 @@ function onMessage(msg: ControllerToGame) {
       onSwing(msg, false);
       break;
     case "toss": {
-      tennis.toss(toGameTime(msg.t) / 1000);
+      if (isRemote) hostLink?.send({ type: "toss", t: toGameTime(msg.t) - hostDelay() });
+      else tennis.toss(0, toGameTime(msg.t) / 1000);
       const banner = $("swing-banner");
       banner.innerHTML = "<b>🎾 Μπάλα στον αέρα…</b><span>χτύπα τώρα για σερβίς</span>";
       log("toss");
@@ -309,8 +315,9 @@ const toGameTime = (phoneT: number) => (clockOffset == null ? performance.now() 
 
 function onSwing(ev: SwingMsg, local: boolean) {
   const t = local ? ev.peakTimestamp : toGameTime(ev.peakTimestamp);
-  if (!$("menu").classList.contains("hidden")) startMatch();
-  else tennis.swing(ev.side, ev.power, t / 1000, local ? { keyboard: true } : { vert: ev.verticalAngle, rate: ev.peakRate, ms: ev.durationMs, lagMs: Math.round(performance.now() - t) });
+  if (isRemote) hostLink?.send({ ...ev, peakTimestamp: t - hostDelay() });
+  else if (!$("menu").classList.contains("hidden")) startMatch();
+  else tennis.swing(0, ev.side, ev.power, t / 1000, local ? { keyboard: true } : { vert: ev.verticalAngle, rate: ev.peakRate, ms: ev.durationMs, lagMs: Math.round(performance.now() - t) });
   const pct = Math.round(ev.power * 100);
   // In step 3 an overhead becomes a serve or a smash depending on the game situation.
   const name = ev.side === "forehand" ? "Forehand" : ev.side === "backhand" ? "Backhand" : "Σερβίς / Καρφί";
@@ -380,10 +387,17 @@ window.addEventListener("keydown", (e) => {
   }
   if (k === " ") {
     e.preventDefault();
-    tennis.toss(performance.now() / 1000);
+    if (isRemote) hostLink?.send({ type: "toss", t: performance.now() - hostDelay() });
+    else tennis.toss(0, performance.now() / 1000);
     return;
   }
-  if (!"fbs".includes(k)) return;
+  // Player 2 on the same keyboard: J / K / L, Enter = toss.
+  if (!isRemote && "jkl".includes(k) && k.length === 1) {
+    tennis.swing(1, k === "j" ? "forehand" : k === "k" ? "backhand" : "overhead", e.shiftKey ? 1 : 0.7, performance.now() / 1000, { keyboard: true });
+    return;
+  }
+  if (!isRemote && e.key === "Enter") return tennis.toss(1, performance.now() / 1000);
+  if (!"fbs".includes(k) || k.length !== 1) return;
   const now = performance.now();
   onSwing({
     type: "swing", power: e.shiftKey ? 1 : 0.7, side: k === "f" ? "forehand" : k === "b" ? "backhand" : "overhead",
@@ -393,11 +407,24 @@ window.addEventListener("keydown", (e) => {
 
 // ---------- The match ----------
 const tennis = new Tennis($<HTMLCanvasElement>("court"), {
-  onHit: (power) => send({ type: "vibrate", ms: Math.round(CONFIG.vibrateMinMs + power * (CONFIG.vibrateMaxMs - CONFIG.vibrateMinMs)) }),
+  onHit: (who, power) => {
+    const msg = { type: "vibrate" as const, ms: Math.round(CONFIG.vibrateMinMs + power * (CONFIG.vibrateMaxMs - CONFIG.vibrateMinMs)) };
+    if (who === 0) send(msg);
+    else p2?.send(msg);
+  },
 });
+let mode: "cpu" | "2p" = "cpu";
 let difficulty: "easy" | "medium" | "hard" = "medium";
 let sets: 1 | 3 = 1;
-for (const [id, set] of [["opt-diff", (v: string) => (difficulty = v as typeof difficulty)], ["opt-sets", (v: string) => (sets = Number(v) as 1 | 3)]] as const) {
+for (const [id, set] of [
+  ["opt-diff", (v: string) => (difficulty = v as typeof difficulty)],
+  ["opt-sets", (v: string) => (sets = Number(v) as 1 | 3)],
+  ["opt-mode", (v: string) => {
+    mode = v as typeof mode;
+    $("opt-diff").classList.toggle("hidden", mode === "2p");
+    $("p2").classList.toggle("highlight", mode === "2p");
+  }],
+] as const) {
   $(id).addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest("button");
     if (!b) return;
@@ -408,7 +435,78 @@ for (const [id, set] of [["opt-diff", (v: string) => (difficulty = v as typeof d
 (window as unknown as { tennis: Tennis }).tennis = tennis; // for debugging in the console
 function startMatch() {
   $("menu").classList.add("hidden");
-  tennis.start(difficulty, sets);
+  tennis.start(difficulty, sets, mode === "2p");
+}
+
+// ---------- Player 2: second phone on this screen, or a friend's screen over the internet ----------
+let p2: PhoneLink | null = null;
+let hostLink: HostLink | null = null;
+/** Friend's screen: the host's picture reaches us this late, so swings are dated back by it. */
+const hostDelay = () => (hostLink && isFinite(hostLink.rtt) ? hostLink.rtt / 2 : 0);
+
+if (!isRemote) {
+  const room2 = makeRoomCode();
+  const p2Url = controllerUrl(room2);
+  QRCode.toCanvas($<HTMLCanvasElement>("qr2"), p2Url, { width: 200, margin: 2 });
+  const friend = new URL(location.href);
+  friend.search = `?join=${room2}`;
+  friend.hash = "";
+  $<HTMLInputElement>("friend-link").value = friend.toString();
+  $("copy-friend").addEventListener("click", async () => {
+    const inp = $<HTMLInputElement>("friend-link");
+    inp.select();
+    try {
+      await navigator.clipboard.writeText(inp.value);
+      $("copy-friend").textContent = "✓ Αντιγράφηκε";
+    } catch {
+      document.execCommand("copy");
+    }
+  });
+  p2 = new PhoneLink(room2, {
+    onSwing: (ev, gameT) => {
+      if (!tennis.inMenu) tennis.swing(1, ev.side, ev.power, gameT / 1000, { vert: ev.verticalAngle, rate: ev.peakRate, lagMs: Math.round(performance.now() - gameT), remote: p2?.isScreen });
+    },
+    onToss: (gameT) => tennis.toss(1, gameT / 1000),
+    onStatus: (text, ok) => {
+      const el = $("p2-status");
+      el.textContent = text;
+      el.className = `status ${ok ? "ok" : ""}`;
+      if (ok) {
+        // Someone joined as Player 2: switch the menu to a 2-player match.
+        ($("opt-mode").querySelector('[data-v="2p"]') as HTMLButtonElement | null)?.click();
+      }
+    },
+    onScreen: () => {
+      tennis.extraGrace[1] = 0.25;
+    },
+  });
+  // Friend's screen: send what to draw, 60 times a second.
+  setInterval(() => {
+    if (p2?.isScreen && p2.connected) p2.send({ type: "state", s: { ...tennis.snapshot(), rtt: p2.rtt } });
+  }, 1000 / 60);
+} else {
+  // This is the friend's screen: show the host's match from Player 2's side.
+  tennis.remote = true;
+  tennis.view = 1;
+  $("menu").classList.add("hidden");
+  $("p2").classList.add("hidden");
+  $("remote-wait").classList.remove("hidden");
+  document.querySelector("#join h2")!.textContent = "Σκάναρε με το κινητό σου (Παίκτης 2)";
+  hostLink = new HostLink(joinRoom, {
+    onState: (raw) => {
+      const s = raw as Snapshot & { rtt: number };
+      tennis.applySnapshot(s);
+      hostLink?.setRtt(s.rtt);
+      const waiting = s.state === "menu" || s.state === "matchOver";
+      $("remote-wait").classList.toggle("hidden", !waiting);
+      if (waiting) $("remote-wait-text").textContent = s.state === "menu" ? "Περιμένω τον φίλο σου να ξεκινήσει τον αγώνα…" : "Τέλος αγώνα. Περιμένω τον φίλο σου για νέο αγώνα…";
+    },
+    onVibrate: (ms) => send({ type: "vibrate", ms }),
+    onStatus: (text, ok) => {
+      $("remote-status").textContent = text;
+      $("remote-status").className = `status ${ok ? "ok" : ""}`;
+    },
+  });
 }
 $("play").addEventListener("click", startMatch);
 
@@ -483,7 +581,7 @@ let menuShownFor = false;
 
 function frame() {
   tennis.frame(performance.now());
-  if (tennis.inMenu && $("menu").classList.contains("hidden") && !menuShownFor) {
+  if (!isRemote && tennis.inMenu && $("menu").classList.contains("hidden") && !menuShownFor) {
     // Match over: bring the menu back after the result has been on screen for a bit.
     menuShownFor = true;
     setTimeout(() => {

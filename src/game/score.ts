@@ -76,14 +76,14 @@ export class Score {
   }
 
   /** The call in words, for the umpire's voice. */
-  spoken(): string {
+  spoken(names: [string, string] = ["εσύ", "υπολογιστής"]): string {
     const W = ["μηδέν", "δεκαπέντε", "τριάντα", "σαράντα"];
     const [a, b] = this.points;
     if (this.tiebreak) return this.server === 0 ? `${a}, ${b}` : `${b}, ${a}`;
     if (a === 0 && b === 0) return "";
     if (a >= 3 && b >= 3) {
       if (a === b) return "Ίσα";
-      return `Πλεονέκτημα, ${a > b ? "εσύ" : "υπολογιστής"}`;
+      return `Πλεονέκτημα, ${a > b ? names[0] : names[1]}`;
     }
     const s = this.server === 0 ? [a, b] : [b, a];
     if (s[0] === s[1]) return `${W[s[0]]} όλα`;

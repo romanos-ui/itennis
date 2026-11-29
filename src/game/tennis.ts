@@ -68,8 +68,23 @@ export interface LogEntry {
 type State = "menu" | "serve" | "toss" | "rally" | "pointOver" | "faultPause" | "matchOver";
 
 export interface TennisOptions {
-  /** Called when you hit the ball (to vibrate the phone). */
-  onHit?: (power: number) => void;
+  /** Called when a human player hits the ball (to vibrate their phone). */
+  onHit?: (who: Who, power: number) => void;
+}
+
+/** What the host screen sends to a friend's screen many times a second (online match). */
+export interface Snapshot {
+  state: State;
+  ball: { p: V3; visible: boolean };
+  players: { x: number; y: number; swingAge: number; swingSide: Side }[];
+  score: Pick<Score, "points" | "games" | "sets" | "setHistory" | "tiebreak" | "server" | "bestOf">;
+  callText: string;
+  faults: number;
+  names: [string, string];
+  twoPlayer: boolean;
+  difficulty: string;
+  popups: { text: string; sub?: string; color: string; ttl: number; big?: boolean }[];
+  fx: [string, unknown[]][];
 }
 
 export class Tennis {
@@ -99,6 +114,22 @@ export class Tennis {
   log: LogEntry[] = [];
   private matchStart = 0;
   private trail: V3[] = [];
+  /** Which players are people (the other one is the computer). */
+  private human: [boolean, boolean] = [true, false];
+  names: [string, string] = ["Εσύ", "Υπολογιστής"];
+  private spokenNames: [string, string] = ["εσύ", "υπολογιστής"];
+  /** Whose side the camera is on (1 = friend's screen in an online match). */
+  view: Who = 0;
+  /** This screen only shows what the host sends (friend's screen in an online match). */
+  remote = false;
+  /** Extra time (s) to wait for a player's swing to arrive, e.g. a friend playing over the internet. */
+  extraGrace: [number, number] = [0, 0];
+  private fxQueue: [string, unknown[]][] = [];
+  private popupsSent = 0;
+
+  get twoPlayer() {
+    return this.human[1];
+  }
 
   constructor(private canvas: HTMLCanvasElement, private opts: TennisOptions = {}) {
     this.ctx = canvas.getContext("2d")!;
@@ -108,15 +139,18 @@ export class Tennis {
     return this.state === "menu" || this.state === "matchOver";
   }
 
-  start(difficulty: keyof typeof CONFIG.ai, sets: 1 | 3) {
+  start(difficulty: keyof typeof CONFIG.ai, sets: 1 | 3, twoPlayer = false) {
     this.difficulty = difficulty;
+    this.human = [true, twoPlayer];
+    this.names = twoPlayer ? ["Παίκτης 1", "Παίκτης 2"] : ["Εσύ", "Υπολογιστής"];
+    this.spokenNames = twoPlayer ? ["παίκτης ένα", "παίκτης δύο"] : ["εσύ", "υπολογιστής"];
     this.score = new Score(sets);
     this.score.server = 0;
     this.popups = [];
     this.log = [];
     this.matchStart = this.now;
     this.sfx.stopMusic();
-    this.record("start", { difficulty, sets });
+    this.record("start", { difficulty: twoPlayer ? "2 players" : difficulty, sets });
     this.newPoint();
   }
 
@@ -126,63 +160,77 @@ export class Tennis {
   }
 
   /** The player tapped "toss" on the phone (or pressed Space). t = game time in seconds. */
-  toss(t: number) {
-    if (this.state !== "serve" || this.score.server !== 0) return;
-    const p = this.players[0];
-    this.ball = { p: { x: p.x + 0.3, y: p.y + 0.4, z: 1.2 }, v: { x: 0, y: 0, z: 5.6 }, live: false, visible: true };
+  toss(who: Who, t: number) {
+    if (this.state !== "serve" || this.score.server !== who || !this.human[who]) return;
+    const p = this.players[who];
+    const d = who === 0 ? 1 : -1;
+    this.ball = { p: { x: p.x + 0.3 * d, y: p.y + 0.4 * d, z: 1.2 }, v: { x: 0, y: 0, z: 5.6 }, live: false, visible: true };
     this.tossApex = t + 5.6 / G;
     this.setState("toss");
   }
 
   /** A swing from the phone or keyboard. t = game time (s) of the swing's peak. */
-  swing(side: Side, power: number, t: number, info: Record<string, unknown> = {}) {
-    this.record("swing", { side, power: Math.round(power * 100), ...info });
+  swing(who: Who, side: Side, power: number, t: number, info: Record<string, unknown> = {}) {
+    if (!this.human[who]) return;
+    this.record("swing", { who, side, power: Math.round(power * 100), ...info });
     const entry = this.log[this.log.length - 1];
     const result = (r: string, extra: Record<string, unknown> = {}) => Object.assign(entry, { result: r, ...extra });
-    const me = this.players[0];
+    const me = this.players[who];
     me.swingAt = this.now;
     me.swingSide = side;
     const H = CONFIG.hit;
 
     if (this.state === "serve" || this.state === "toss") {
-      if (this.score.server !== 0) return void result("ignored: opponent serving");
+      if (this.score.server !== who) return void result("ignored: opponent serving");
       const tossed = this.state === "toss";
       if (!tossed) {
         // No toss: serve straight away (a bit weaker), so serving never gets stuck.
-        const p = this.players[0];
-        this.ball = { p: { x: p.x + 0.3, y: p.y + 0.4, z: 2.5 }, v: { x: 0, y: 0, z: 0 }, live: false, visible: true };
+        const p = this.players[who];
+        const d = who === 0 ? 1 : -1;
+        this.ball = { p: { x: p.x + 0.3 * d, y: p.y + 0.4 * d, z: 2.5 }, v: { x: 0, y: 0, z: 0 }, live: false, visible: true };
       }
       const err = tossed ? t - this.tossApex : 0;
       if (tossed && err < -H.window - 0.2) {
         result("serve too early", { errMs: Math.round(err * 1000) });
-        return this.popup("Πολύ νωρίς", "περίμενε να ανέβει η μπάλα", "#ffd43b");
+        return this.popup("Πολύ νωρίς", this.who(who, "περίμενε να ανέβει η μπάλα"), "#ffd43b");
       }
       result("serve", { tossed, errMs: tossed ? Math.round(err * 1000) : null });
-      this.serveBall(0, side === "overhead" ? power : power * 0.6, err, tossed);
+      this.serveBall(who, side === "overhead" ? power : power * 0.6, err, tossed);
       return;
     }
 
     if (this.state !== "rally") return void result(`ignored: ${this.state}`);
     const e = this.expect;
-    if (!e || e.who !== 0 || e.done) return void result("ignored: no ball to hit");
+    if (!e || e.who !== who || e.done) return void result("ignored: no ball to hit");
     const err = t - e.t;
     if (err < -H.window - 0.15) {
       result("too early", { errMs: Math.round(err * 1000) });
-      return this.popup("Πολύ νωρίς!", undefined, "#ffd43b");
+      return this.popup("Πολύ νωρίς!", this.who(who), "#ffd43b");
     }
     if (err > H.window) {
       e.done = true;
       result("too late", { errMs: Math.round(err * 1000) });
-      return this.popup("Αργά!", "η μπάλα πέρασε", "#ff8787");
+      return this.popup("Αργά!", this.who(who, "η μπάλα πέρασε"), "#ff8787");
     }
     e.done = true;
     const smash = side === "overhead" && e.high;
     result("hit", { errMs: Math.round(err * 1000), quality: this.quality(err).label, smash, highBall: e.high });
-    this.playerShot(side, power, err, smash);
+    this.playerShot(who, side, power, err, smash);
+  }
+
+  /** In a 2-player match, put the player's name in front of a message. */
+  private who(w: Who, text?: string) {
+    if (!this.twoPlayer) return text;
+    return text ? `${this.names[w]} · ${text}` : this.names[w];
   }
 
   frame(nowMs: number) {
     const now = nowMs / 1000;
+    if (this.remote) {
+      this.now = now;
+      this.render();
+      return;
+    }
     if (!this.lastStep) this.lastStep = now;
     // Fixed small physics steps so fast balls don't skip the net or a bounce.
     let dt = Math.min(0.1, now - this.lastStep);
@@ -225,7 +273,7 @@ export class Tennis {
     this.expect = null;
     this.faults = 0;
     this.callText = sc.call();
-    this.sfx.say(sc.spoken());
+    this.fx("say", sc.spoken(this.spokenNames));
     this.setState("serve");
   }
 
@@ -242,26 +290,32 @@ export class Tennis {
     this.expect = null;
     const hitterReason = reason;
     const ev = this.score.point(w);
-    this.record("point", { winner: w === 0 ? "you" : "cpu", reason: hitterReason });
-    const who = w === 0 ? "Πόντος για σένα!" : "Πόντος για τον υπολογιστή";
+    this.record("point", { winner: w, reason: hitterReason });
+    const who = this.twoPlayer ? `Πόντος: ${this.names[w]}` : w === 0 ? "Πόντος για σένα!" : "Πόντος για τον υπολογιστή";
     // Crowd + umpire
-    if (w === 0) this.sfx.applause(/Winner|Άσος/.test(reason) ? 1 : 0.6);
-    else if (this.lastHitter === 0) this.sfx.groan();
-    else this.sfx.applause(0.3);
+    const great = /Winner|Άσος/.test(reason);
+    if (this.twoPlayer) {
+      if (w === this.lastHitter) this.fx("applause", great ? 1 : 0.6);
+      else this.fx("groan");
+    } else if (w === 0) this.fx("applause", great ? 1 : 0.6);
+    else if (this.lastHitter === 0) this.fx("groan");
+    else this.fx("applause", 0.3);
     const words: Record<string, string> = { "Άουτ!": "Άουτ", "Άουτ": "Άουτ", "Φιλέ!": "Φιλέ", "Διπλό λάθος": "Διπλό λάθος" };
-    const who2 = w === 0 ? "εσύ" : "υπολογιστής";
-    if (ev === "match") this.sfx.say(`Γκέιμ, σετ και αγώνας, ${who2}`);
-    else if (ev === "set") this.sfx.say(`Γκέιμ και σετ, ${who2}`);
-    else if (ev === "game") this.sfx.say(`Γκέιμ, ${who2}`);
-    else if (words[reason]) this.sfx.say(words[reason]);
-    this.popup(reason, who, w === 0 ? "#69db7c" : "#ff8787", true);
-    if (ev === "game") this.popup(`Game ${w === 0 ? "για σένα" : "υπολογιστή"}`, this.score.gamesText(), "#d7f34a", true);
-    if (ev === "set") this.popup(`Σετ ${w === 0 ? "για σένα!" : "για τον υπολογιστή"}`, this.score.gamesText(), "#d7f34a", true);
+    const who2 = this.spokenNames[w];
+    if (ev === "match") this.fx("say", `Γκέιμ, σετ και αγώνας, ${who2}`);
+    else if (ev === "set") this.fx("say", `Γκέιμ και σετ, ${who2}`);
+    else if (ev === "game") this.fx("say", `Γκέιμ, ${who2}`);
+    else if (words[reason]) this.fx("say", words[reason]);
+    const good = this.twoPlayer ? (w === 0 ? "#74c0fc" : "#ff8787") : w === 0 ? "#69db7c" : "#ff8787";
+    this.popup(reason, who, good, true);
+    const gname = this.twoPlayer ? this.names[w] : w === 0 ? "για σένα" : "υπολογιστή";
+    if (ev === "game") this.popup(`Game ${gname}`, this.score.gamesText(), "#d7f34a", true);
+    if (ev === "set") this.popup(`Σετ ${gname}`, this.score.gamesText(), "#d7f34a", true);
     if (ev === "match") {
       this.setState("matchOver");
-      this.popup(w === 0 ? "🏆 Κέρδισες τον αγώνα!" : "Ο υπολογιστής κέρδισε", this.score.setsText(), "#d7f34a", true);
-      this.sfx.fanfare(w === 0);
-      this.record("match over", { winner: w === 0 ? "you" : "cpu", sets: this.score.setsText() });
+      this.popup(this.twoPlayer ? `🏆 Νικητής: ${this.names[w]}` : w === 0 ? "🏆 Κέρδισες τον αγώνα!" : "Ο υπολογιστής κέρδισε", this.score.setsText(), "#d7f34a", true);
+      this.fx("fanfare", this.twoPlayer || w === 0);
+      this.record("match over", { winner: w, sets: this.score.setsText() });
       return;
     }
     this.setState("pointOver");
@@ -273,7 +327,7 @@ export class Tennis {
     if (this.state === "faultPause" && now - this.stateAt > 1.5) this.secondServe();
 
     // Computer serves.
-    if (this.state === "serve" && this.score.server === 1 && now - this.stateAt > 1.3) {
+    if (this.state === "serve" && this.score.server === 1 && !this.human[1] && now - this.stateAt > 1.3) {
       const ai = CONFIG.ai[this.difficulty];
       const p = this.players[1];
       this.ball = { p: { x: p.x - 0.3, y: p.y - 0.4, z: 2.6 }, v: { x: 0, y: 0, z: 0 }, live: false, visible: true };
@@ -288,14 +342,14 @@ export class Tennis {
       if (this.ball.p.z < 0.9) {
         this.ball.visible = false;
         this.setState("serve");
-        this.popup("Ξαναπέτα την μπάλα", "και χτύπα όταν είναι ψηλά", "#ffd43b");
+        this.popup("Ξαναπέτα την μπάλα", this.who(this.score.server, "και χτύπα όταν είναι ψηλά"), "#ffd43b");
       }
     }
 
     // Players move towards their targets.
     for (const w of [0, 1] as Who[]) {
       const pl = this.players[w];
-      const speed = w === 0 ? CONFIG.hit.runSpeed : CONFIG.ai[this.difficulty].runSpeed;
+      const speed = this.human[w] ? CONFIG.hit.runSpeed : CONFIG.ai[this.difficulty].runSpeed;
       const dx = pl.tx - pl.x, dy = pl.ty - pl.y;
       const d = Math.hypot(dx, dy);
       if (d > 1e-3) {
@@ -307,7 +361,7 @@ export class Tennis {
 
     // Computer starts running after its reaction time.
     const e = this.expect;
-    if (e && e.who === 1 && !e.done && now >= this.aiReactAt) {
+    if (e && e.who === 1 && !this.human[1] && !e.done && now >= this.aiReactAt) {
       const ai = CONFIG.ai[this.difficulty];
       this.players[1].tx = e.at.x + 0.5; // stand so the ball is on its forehand
       this.players[1].ty = Math.max(e.at.y, NET_Y + 3);
@@ -317,15 +371,16 @@ export class Tennis {
         if (reach <= ai.reach) this.aiShot(e);
       }
     }
-    // You: run to the ball automatically.
-    if (e && e.who === 0 && !e.done) {
-      this.players[0].tx = e.at.x - 0.5;
-      this.players[0].ty = Math.min(e.at.y, NET_Y - 4);
-    }
-    if (e && e.who === 0 && !e.done && now > e.t + CONFIG.hit.window + CONFIG.hit.latencyGraceS) {
-      e.done = true;
-      this.popup("Δεν χτύπησες", "χτύπα όταν η μπάλα φτάνει δίπλα σου", "#ff8787");
-      this.record("no swing");
+    // People: run to the ball automatically (ball on the forehand side).
+    if (e && this.human[e.who] && !e.done) {
+      const pl = this.players[e.who];
+      pl.tx = e.at.x + (e.who === 0 ? -0.5 : 0.5);
+      pl.ty = e.who === 0 ? Math.min(e.at.y, NET_Y - 4) : Math.max(e.at.y, NET_Y + 4);
+      if (now > e.t + CONFIG.hit.window + CONFIG.hit.latencyGraceS + this.extraGrace[e.who]) {
+        e.done = true;
+        this.popup("Δεν χτύπησες", this.who(e.who, "χτύπα όταν η μπάλα φτάνει δίπλα σου"), "#ff8787");
+        this.record("no swing", { who: e.who });
+      }
     }
     if (this.state === "rally" && !e) {
       // Drift back home between shots.
@@ -356,7 +411,7 @@ export class Tennis {
       b.p.y = prevY;
       b.v.y *= -0.1;
       b.v.x *= 0.2;
-      this.sfx.net();
+      this.fx("net");
       if (b.live) {
         if (this.serveFlight) return this.fault("Φιλέ!");
         this.pointTo((1 - this.lastHitter) as Who, "Φιλέ!");
@@ -370,12 +425,12 @@ export class Tennis {
       b.v.x *= 0.86;
       b.v.y *= 0.86;
       if (Math.abs(b.v.z) < 0.8) b.v.z = 0;
-      this.sfx.bounce(b.p.y > NET_Y);
+      this.fx("bounce", b.p.y > NET_Y);
       if (b.live) this.onBounce();
     }
     // Ball got past the receiver after a good bounce: winner (don't wait for the second bounce).
     if (b.live && this.bounces >= 1 && !this.serveFlight && (b.p.y > L + 5 || b.p.y < -5 || Math.abs(b.p.x) > HALF_W_DOUBLES + 5)) {
-      this.pointTo(this.lastHitter, this.lastHitter === 0 ? (this.wasServe ? "Άσος!" : "Winner!") : "Δεν την πρόλαβες");
+      this.pointTo(this.lastHitter, this.winnerText());
     }
     if (Math.abs(b.p.y - NET_Y) > 40 || Math.abs(b.p.x) > 30) {
       b.visible = false;
@@ -400,12 +455,16 @@ export class Tennis {
       const inside = Math.abs(b.p.x) <= HALF_W + 0.03 && (side === 0 ? b.p.y >= -0.03 : b.p.y <= L + 0.03);
       if (!inside) return this.pointTo(side, "Άουτ!");
     } else {
-      const winner = hitter === 0 ? (this.wasServe ? "Άσος!" : "Winner!") : "Δεν την πρόλαβες";
-      this.pointTo(hitter, winner);
+      this.pointTo(hitter, this.winnerText());
     }
   }
 
   private wasServe = false;
+
+  private winnerText() {
+    if (this.lastHitter === 1 && !this.twoPlayer) return "Δεν την πρόλαβες";
+    return this.wasServe ? "Άσος!" : "Winner!";
+  }
 
   private fault(reason: string) {
     this.ball.live = false;
@@ -413,8 +472,8 @@ export class Tennis {
     this.faults++;
     if (this.faults >= 2) return this.pointTo((1 - this.score.server) as Who, "Διπλό λάθος");
     this.popup(`${reason} · Λάθος`, "2ο σερβίς", "#ffd43b", true);
-    this.record("fault", { server: this.score.server === 0 ? "you" : "cpu", reason });
-    this.sfx.say(reason === "Φιλέ!" ? "Φιλέ, λάθος" : "Λάθος");
+    this.record("fault", { server: this.score.server, reason });
+    this.fx("say", reason === "Φιλέ!" ? "Φιλέ, λάθος" : "Λάθος");
     this.setState("faultPause");
   }
 
@@ -440,23 +499,26 @@ export class Tennis {
     let tx = boxSign * (Math.random() < 0.5 ? 0.6 : HALF_W - 0.6);
     let ty = NET_Y + dirY * (SERVICE - 0.9);
     const quality = this.quality(err);
-    if (server === 0) {
+    let intoNet = false;
+    if (this.human[server]) {
       if (Math.abs(err) > H.serveFaultErr || power < 0.08) {
         // Badly timed: long, wide or into the net.
-        if (power < 0.08) ty = NET_Y - 2;
-        else if (err < 0) ty = NET_Y + SERVICE + 1.2;
+        if (power < 0.08) {
+          ty = NET_Y - dirY * 2;
+          intoNet = true;
+        } else if (err < 0) ty = NET_Y + dirY * (SERVICE + 1.2);
         else tx = boxSign * (HALF_W + 0.8);
       } else if (quality.label !== "Τέλειο!") {
         tx += (Math.random() - 0.5) * 1.2;
         tx = boxSign * Math.min(HALF_W - 0.3, Math.max(0.3, boxSign * tx));
       }
-      this.popup(tossed ? quality.label : "Σερβίς", tossed ? quality.sub : "πάτα 🎾 πριν για καλύτερο σερβίς", quality.color);
+      this.popup(tossed ? quality.label : "Σερβίς", this.who(server, tossed ? quality.sub : "πάτα 🎾 πριν για καλύτερο σερβίς"), quality.color);
     } else if (Math.abs(err) > 0.2) {
       if (err < 0) ty = NET_Y - dirY * 1.5;
       else tx = boxSign * (HALF_W + 0.9);
     }
     const speed = H.serveSpeedMin + (H.serveSpeedMax - H.serveSpeedMin) * power;
-    this.launch(this.ball.p, { x: tx, y: ty }, speed, Math.abs(err) > H.serveFaultErr || ty === NET_Y - 2 ? null : 1.0);
+    this.launch(this.ball.p, { x: tx, y: ty }, speed, Math.abs(err) > H.serveFaultErr || intoNet ? null : 1.0);
     this.ball.live = true;
     this.ball.visible = true;
     this.lastHitter = server;
@@ -466,10 +528,10 @@ export class Tennis {
     this.wasServe = true;
     this.bounces = 0;
     this.setState("rally");
-    this.sfx.hit(power, server === 1);
-    this.record("serve", { server: server === 0 ? "you" : "cpu", kmh: Math.round(Math.hypot(this.ball.v.x, this.ball.v.y) * 3.6), second: this.faults > 0 });
-    if (server === 0) {
-      this.opts.onHit?.(power);
+    this.fx("hit", power, server !== this.view);
+    this.record("serve", { server, kmh: Math.round(Math.hypot(this.ball.v.x, this.ball.v.y) * 3.6), second: this.faults > 0 });
+    if (this.human[server]) {
+      this.opts.onHit?.(server, power);
       this.popup(`${Math.round(Math.hypot(this.ball.v.x, this.ball.v.y) * 3.6)} km/h`, undefined, "#fff");
     }
     this.planReturn((1 - server) as Who);
@@ -483,7 +545,7 @@ export class Tennis {
     return { label: err < 0 ? "Νωρίς" : "Αργά", sub: undefined, color: "#ffd43b" };
   }
 
-  private playerShot(side: Side, power: number, err: number, smash: boolean) {
+  private playerShot(who: Who, side: Side, power: number, err: number, smash: boolean) {
     const H = CONFIG.hit;
     const e = this.expect!;
     this.ball.p = { ...e.at };
@@ -491,7 +553,9 @@ export class Tennis {
     // Early forehand goes cross-court (left), late goes right; the opposite for a backhand.
     const s = side === "backhand" ? -1 : 1;
     let tx: number;
-    if (q.label === "Τέλειο!") tx = this.players[1].x > 0 ? -(HALF_W - 1.3) : HALF_W - 1.3;
+    // Worked out as if hitting from the bottom; mirrored below for the top player.
+    const oppX = who === 0 ? this.players[1].x : -this.players[0].x;
+    if (q.label === "Τέλειο!") tx = oppX > 0 ? -(HALF_W - 1.3) : HALF_W - 1.3;
     else tx = s * (err / H.window) * H.aimSpread;
     tx += (Math.random() - 0.5) * 0.6;
     let ty = L - 5.5 + power * 4.5 - (Math.abs(err) / H.window) * 2;
@@ -500,19 +564,23 @@ export class Tennis {
     if (smash) {
       speed = H.smashSpeed;
       ty = L - 4 - Math.random() * 3;
-      tx = this.players[1].x > 0 ? -2.8 : 2.8;
+      tx = oppX > 0 ? -2.8 : 2.8;
       clear = 0.95;
     }
     if (power < 0.06) {
       ty = NET_Y - 1;
       clear = null;
     }
+    if (who === 1) {
+      tx = -tx;
+      ty = L - ty;
+    }
     this.launch(this.ball.p, { x: tx, y: ty }, speed, clear);
-    this.afterHit(0, power);
-    this.opts.onHit?.(power);
+    this.afterHit(who, power);
+    this.opts.onHit?.(who, power);
     const name = smash ? "Καρφί!" : side === "forehand" ? "Forehand" : side === "backhand" ? "Backhand" : "Από ψηλά";
-    this.popup(q.label, `${name} · ${Math.round(power * 100)}%${q.sub ? " · " + q.sub : ""}`, q.color);
-    if (q.label === "Τέλειο!") this.sfx.perfect();
+    this.popup(q.label, this.who(who, `${name} · ${Math.round(power * 100)}%${q.sub ? " · " + q.sub : ""}`), q.color);
+    if (q.label === "Τέλειο!") this.fx("perfect");
   }
 
   private aiShot(e: Expect) {
@@ -551,7 +619,7 @@ export class Tennis {
     this.wasServe = false;
     this.ball.live = true;
     this.players[who].swingAt = this.now;
-    this.sfx.hit(power, who === 1);
+    this.fx("hit", power, who !== this.view);
     this.planReturn((1 - who) as Who);
   }
 
@@ -614,23 +682,80 @@ export class Tennis {
       const behind = who === 0 ? sim.p.y < HOME_Y[0] - 2 : sim.p.y > HOME_Y[1] + 2;
       if ((!rising && sim.p.z <= contactZ) || behind) {
         this.expect = { who, t, at: { ...sim.p }, high, done: false };
-        if (who === 1) this.aiReactAt = this.now + CONFIG.ai[this.difficulty].reaction;
+        if (who === 1 && !this.human[1]) this.aiReactAt = this.now + CONFIG.ai[this.difficulty].reaction;
         return;
       }
     }
     this.expect = null;
   }
 
+  // ---------------------------------------------------------------- sounds + online
+
+  /** Play a sound here and also on the friend's screen (online match). */
+  private fx(name: "hit" | "bounce" | "net" | "applause" | "groan" | "perfect" | "fanfare" | "say", ...args: unknown[]) {
+    this.playFx(name, args);
+    this.fxQueue.push([name, args]);
+    if (this.fxQueue.length > 50) this.fxQueue.shift();
+  }
+
+  private playFx(name: string, args: unknown[]) {
+    const f = (this.sfx as unknown as Record<string, (...a: unknown[]) => void>)[name];
+    if (typeof f === "function") f.apply(this.sfx, args);
+  }
+
+  /** The whole visible game, for the friend's screen. Takes the sounds queued since last time. */
+  snapshot(): Snapshot {
+    const sc = this.score;
+    const fx = this.fxQueue;
+    this.fxQueue = [];
+    return {
+      state: this.state,
+      ball: { p: { ...this.ball.p }, visible: this.ball.visible },
+      players: this.players.map((p) => ({ x: p.x, y: p.y, swingAge: this.now - p.swingAt, swingSide: p.swingSide })),
+      score: { points: sc.points, games: sc.games, sets: sc.sets, setHistory: sc.setHistory, tiebreak: sc.tiebreak, server: sc.server, bestOf: sc.bestOf },
+      callText: this.callText,
+      faults: this.faults,
+      names: this.names,
+      twoPlayer: this.twoPlayer,
+      difficulty: this.difficulty,
+      popups: this.popups.filter((p) => p.until > this.now).map((p) => ({ text: p.text, sub: p.sub, color: p.color, ttl: p.until - this.now, big: p.big })),
+      fx,
+    };
+  }
+
+  /** Friend's screen: show what the host sent. */
+  applySnapshot(s: Snapshot) {
+    const now = performance.now() / 1000;
+    this.now = now;
+    this.state = s.state;
+    if (s.ball.visible && this.ball.visible) {
+      if (this.trail.length > 14) this.trail.shift();
+      this.trail.push({ ...s.ball.p });
+    } else this.trail = [];
+    this.ball.p = s.ball.p;
+    this.ball.visible = s.ball.visible;
+    s.players.forEach((p, i) => Object.assign(this.players[i], { x: p.x, y: p.y, swingAt: now - p.swingAge, swingSide: p.swingSide }));
+    Object.assign(this.score, s.score);
+    this.callText = s.callText;
+    this.faults = s.faults;
+    this.names = s.names;
+    this.human = [true, s.twoPlayer];
+    this.difficulty = s.difficulty as keyof typeof CONFIG.ai;
+    this.popups = s.popups.map((p) => ({ text: p.text, sub: p.sub, color: p.color, until: now + p.ttl, big: p.big }));
+    for (const [name, args] of s.fx) this.playFx(name, args);
+  }
+
   // ---------------------------------------------------------------- stats
 
-  stats() {
-    const sw = this.log.filter((e) => e.kind === "swing");
+  stats(who: Who = 0) {
+    const sw = this.log.filter((e) => e.kind === "swing" && (e.who ?? 0) === who);
     const hits = sw.filter((e) => e.result === "hit");
     const n = (f: (e: LogEntry) => boolean) => this.log.filter(f).length;
     const errs = hits.map((e) => e.errMs as number);
     const avg = errs.length ? Math.round(errs.reduce((a, b) => a + b, 0) / errs.length) : 0;
     const serves = sw.filter((e) => e.result === "serve");
-    const kmh = this.log.filter((e) => e.kind === "serve" && e.server === "you").map((e) => e.kmh as number);
+    const kmh = this.log.filter((e) => e.kind === "serve" && e.server === who).map((e) => e.kmh as number);
+    const o = 1 - who;
     return {
       swings: sw.length,
       hits: hits.length,
@@ -638,7 +763,7 @@ export class Tennis {
       good: hits.filter((e) => e.quality === "Καλό").length,
       early: hits.filter((e) => e.quality === "Νωρίς").length + sw.filter((e) => e.result === "too early").length,
       late: hits.filter((e) => e.quality === "Αργά").length + sw.filter((e) => e.result === "too late").length,
-      noSwing: n((e) => e.kind === "no swing"),
+      noSwing: n((e) => e.kind === "no swing" && (e.who ?? 0) === who),
       avgErrMs: avg,
       forehand: hits.filter((e) => e.side === "forehand").length,
       backhand: hits.filter((e) => e.side === "backhand").length,
@@ -646,12 +771,12 @@ export class Tennis {
       overheadNotSmash: hits.filter((e) => e.side === "overhead" && !e.smash).length,
       serves: serves.length,
       fastestServe: kmh.length ? Math.max(...kmh) : 0,
-      aces: n((e) => e.kind === "point" && e.winner === "you" && e.reason === "Άσος!"),
-      winners: n((e) => e.kind === "point" && e.winner === "you" && e.reason === "Winner!"),
-      faults: n((e) => e.kind === "fault" && e.server === "you"),
-      doubleFaults: n((e) => e.kind === "point" && e.winner === "cpu" && e.reason === "Διπλό λάθος"),
-      pointsWon: n((e) => e.kind === "point" && e.winner === "you"),
-      pointsLost: n((e) => e.kind === "point" && e.winner === "cpu"),
+      aces: n((e) => e.kind === "point" && e.winner === who && e.reason === "Άσος!"),
+      winners: n((e) => e.kind === "point" && e.winner === who && e.reason === "Winner!"),
+      faults: n((e) => e.kind === "fault" && e.server === who),
+      doubleFaults: n((e) => e.kind === "point" && e.winner === o && e.reason === "Διπλό λάθος"),
+      pointsWon: n((e) => e.kind === "point" && e.winner === who),
+      pointsLost: n((e) => e.kind === "point" && e.winner === o),
       ignored: sw.filter((e) => String(e.result).startsWith("ignored")).length,
     };
   }
@@ -662,8 +787,9 @@ export class Tennis {
     const sc = this.score;
     const lines = [
       `iTennis report · ${header}`,
-      `difficulty ${this.difficulty} · best of ${sc.bestOf} · sets ${sc.setsText() || "-"} · now ${sc.games[0]}-${sc.games[1]} (${sc.points[0]}-${sc.points[1]})`,
-      `stats ${JSON.stringify(s)}`,
+      `${this.twoPlayer ? "2 players" : `difficulty ${this.difficulty}`} · best of ${sc.bestOf} · sets ${sc.setsText() || "-"} · now ${sc.games[0]}-${sc.games[1]} (${sc.points[0]}-${sc.points[1]})`,
+      `stats ${this.twoPlayer ? "P1 " : ""}${JSON.stringify(s)}`,
+      ...(this.twoPlayer ? [`stats P2 ${JSON.stringify(this.stats(1))}`] : []),
       "events (t s · kind · games points · data):",
       ...this.log.map((e) => {
         const { t, kind, score, ...rest } = e;
@@ -685,6 +811,10 @@ export class Tennis {
 
   private proj(x: number, y: number, z: number) {
     const W = this.canvas.width, H = this.canvas.height;
+    if (this.view === 1) {
+      x = -x;
+      y = L - y;
+    }
     const camY = -12, camZ = 5.6, F = W * 1.0;
     const d = Math.max(0.5, y - camY);
     return { x: W / 2 + (x * F) / d, y: H * 0.04 + ((camZ - z) * F) / d, s: F / d };
@@ -741,12 +871,13 @@ export class Tennis {
     this.line([[0, L], [0, L - 0.3]]);
 
     // Far side first (painter's order): opponent, ball if far, net, ball if near, you.
-    const ballFar = this.ball.p.y > NET_Y;
-    this.drawPlayer(1);
+    const near = this.view, far = (1 - near) as Who;
+    const ballFar = near === 0 ? this.ball.p.y > NET_Y : this.ball.p.y < NET_Y;
+    this.drawPlayer(far);
     if (ballFar) this.drawBall();
     this.drawNet();
     if (!ballFar) this.drawBall();
-    this.drawPlayer(0);
+    this.drawPlayer(near);
     this.drawHud();
   }
 
@@ -815,7 +946,8 @@ export class Tennis {
     const feet = this.proj(pl.x, pl.y, 0);
     const head = this.proj(pl.x, pl.y, 1.75);
     const s = feet.s;
-    const color = w === 0 ? "rgba(77, 171, 247, 0.55)" : "#ff6b6b";
+    const base = w === 0 ? "77, 171, 247" : "255, 107, 107";
+    const color = `rgba(${base}, ${w === this.view ? 0.55 : 1})`;
     c.fillStyle = "rgba(0,0,0,0.3)";
     c.beginPath();
     c.ellipse(feet.x, feet.y, 0.4 * s, 0.12 * s, 0, 0, Math.PI * 2);
@@ -830,7 +962,7 @@ export class Tennis {
     const since = this.now - pl.swingAt;
     const k = Math.min(1, since / 0.3);
     // Your forehand side is your right (+x); the opponent faces you, so its right is -x on screen.
-    const facing = w === 0 ? 1 : -1;
+    const facing = w === this.view ? 1 : -1;
     const side = pl.swingSide === "backhand" ? -1 : 1;
     let ang: number;
     if (pl.swingSide === "overhead" && since < 0.4) ang = -Math.PI / 2 + k * Math.PI * 0.9 * facing;
@@ -845,7 +977,7 @@ export class Tennis {
     c.moveTo(hx, hy);
     c.lineTo(ex, ey);
     c.stroke();
-    c.strokeStyle = w === 0 ? "#d7f34a" : "#fff";
+    c.strokeStyle = w === this.view ? "#d7f34a" : "#fff";
     c.lineWidth = Math.max(1.5, 0.03 * s);
     c.beginPath();
     c.ellipse(ex, ey, 0.16 * s, 0.11 * s, ang, 0, Math.PI * 2);
@@ -861,7 +993,7 @@ export class Tennis {
     c.fillRect(14, 14, 300, 74);
     c.font = "bold 18px system-ui, sans-serif";
     c.textBaseline = "middle";
-    const rows: [string, Who][] = [["Εσύ", 0], ["Υπολογιστής", 1]];
+    const rows: [string, Who][] = [[this.names[0], 0], [this.names[1], 1]];
     rows.forEach(([name, w], i) => {
       const y = 33 + i * 34;
       c.fillStyle = sc.server === w && this.state !== "matchOver" ? "#e6ff50" : "transparent";
@@ -880,12 +1012,14 @@ export class Tennis {
     c.textAlign = "center";
     c.font = "15px system-ui, sans-serif";
     c.fillStyle = "rgba(255,255,255,0.8)";
-    c.fillText(`${CONFIG.ai[this.difficulty].label} · ${sc.bestOf === 1 ? "1 σετ" : "3 σετ"}`, 164, 100);
+    c.fillText(`${this.twoPlayer ? "2 παίκτες" : CONFIG.ai[this.difficulty].label} · ${sc.bestOf === 1 ? "1 σετ" : "3 σετ"}`, 164, 100);
 
     // Hints
     c.font = "18px system-ui, sans-serif";
     c.fillStyle = "#fff";
-    if (this.state === "serve" && sc.server === 0) {
+    if (this.state === "serve" && this.twoPlayer) {
+      this.textBox(`${this.faults ? "2ο σερβίς. " : ""}Σερβίρει ${this.names[sc.server]}: πάτα 🎾 στο κινητό και χτύπα όταν η μπάλα είναι ψηλά`, W / 2, H - 28);
+    } else if (this.state === "serve" && sc.server === 0) {
       this.textBox(`${this.faults ? "2ο σερβίς. " : ""}Πάτα 🎾 στο κινητό (ή Space) και χτύπα όταν η μπάλα είναι ψηλά`, W / 2, H - 28);
     } else if (this.state === "serve") {
       this.textBox(`Σερβίρει ο υπολογιστής${this.faults ? " (2ο σερβίς)" : ""}`, W / 2, H - 28);
