@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="el">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0f3d2e" />
+    <title>iTennis · Ρακέτα</title>
+    <link rel="stylesheet" href="../src/controller/controller.css" />
+  </head>
+  <body>
+    <div id="status" class="status">Φόρτωση…</div>
+
+    <div id="room-form" class="room-form" hidden>
+      <label>Κωδικός δωματίου <input id="room-input" maxlength="8" autocapitalize="characters" autocomplete="off" /></label>
+    </div>
+
+    <button id="start" class="big">Έναρξη</button>
+    <button id="calibrate" class="big secondary" hidden>Calibrate</button>
+    <p id="hint" class="hint">Πάτα «Έναρξη» για να επιτρέψεις τους αισθητήρες κίνησης.</p>
+
+    <pre id="live" class="live" hidden></pre>
+    <pre id="log" class="log"></pre>
+    <script type="module" src="../src/controller/main.ts"></script>
+  </body>
+</html>

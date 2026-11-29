@@ -1,0 +1,21 @@
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; }
+body {
+  margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: #0f3d2e; color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  user-select: none; -webkit-user-select: none; touch-action: manipulation;
+}
+.status { padding: 8px 14px; border-radius: 8px; background: #0006; text-align: center; }
+.status.ok { background: #2a7a3a; }
+.status.err { background: #8a2a2a; }
+button.big {
+  width: min(80vw, 420px); padding: 28px; font-size: 28px; font-weight: 700; border: 0; border-radius: 18px;
+  background: #d7f34a; color: #0f3d2e;
+}
+button.big:active { transform: scale(0.97); }
+button.secondary { background: #fff; padding: 20px; font-size: 22px; }
+button:disabled { opacity: 0.5; }
+.hint { opacity: 0.75; text-align: center; max-width: 420px; margin: 0; font-size: 15px; }
+.room-form input { font-size: 24px; width: 8ch; text-transform: uppercase; letter-spacing: 3px; text-align: center; margin-left: 8px; }
+.live { font-size: 12px; margin: 0; opacity: 0.8; }
+.log { font: 11px ui-monospace, monospace; text-align: left; opacity: 0.7; margin: 10px 0 0; white-space: pre-wrap; }

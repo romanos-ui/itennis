@@ -1,0 +1,250 @@
+import Peer, { type DataConnection } from "peerjs";
+import { CONFIG, VERSION } from "../config";
+import { log, watchIce } from "../shared/log";
+import type { CalibrateMsg, ControllerToGame, GameToController, RawMsg, Vec3 } from "../shared/protocol";
+import { normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const startBtn = $<HTMLButtonElement>("start");
+const calBtn = $<HTMLButtonElement>("calibrate");
+const hint = $("hint");
+const live = $("live");
+
+function setStatus(text: string, kind: "" | "ok" | "err" = "") {
+  const el = $("status");
+  el.textContent = text;
+  el.className = `status ${kind}`;
+}
+
+// ---------- Room code ----------
+let room = normalizeRoom(new URLSearchParams(location.search).get("room") ?? "");
+log(`έκδοση ${VERSION}, δωμάτιο ${room || "–"}`);
+if (!room) {
+  $("room-form").hidden = false;
+  setStatus("Γράψε τον κωδικό που δείχνει η οθόνη");
+} else {
+  setStatus(`Δωμάτιο ${room}`);
+}
+
+if (!window.isSecureContext) {
+  setStatus("Η σελίδα πρέπει να ανοίξει με https:// για να δουλέψουν οι αισθητήρες.", "err");
+}
+
+// ---------- Sensor state ----------
+const state = {
+  rotationRate: { alpha: 0, beta: 0, gamma: 0 },
+  acceleration: null as Vec3 | null,
+  accelerationIncludingGravity: null as Vec3 | null,
+  orientation: { alpha: 0, beta: 0, gamma: 0 },
+  motionInterval: 0,
+  motionEvents: 0,
+  motionHz: 0,
+  gotMotion: false,
+};
+
+const vec = (v: DeviceMotionEventAcceleration | null): Vec3 | null =>
+  v && v.x != null ? { x: v.x, y: v.y ?? 0, z: v.z ?? 0 } : null;
+
+function onMotion(e: DeviceMotionEvent) {
+  state.gotMotion = true;
+  state.motionEvents++;
+  const r = e.rotationRate;
+  if (r) state.rotationRate = { alpha: r.alpha ?? 0, beta: r.beta ?? 0, gamma: r.gamma ?? 0 };
+  state.acceleration = vec(e.acceleration);
+  state.accelerationIncludingGravity = vec(e.accelerationIncludingGravity);
+  state.motionInterval = e.interval;
+}
+
+function onOrientation(e: DeviceOrientationEvent) {
+  state.orientation = { alpha: e.alpha ?? 0, beta: e.beta ?? 0, gamma: e.gamma ?? 0 };
+}
+
+setInterval(() => {
+  state.motionHz = state.motionEvents;
+  state.motionEvents = 0;
+}, 1000);
+
+// iOS 13+ exposes requestPermission(); other browsers grant access directly.
+type PermissionFn = () => Promise<"granted" | "denied">;
+async function requestSensorPermission(): Promise<boolean> {
+  const dm = DeviceMotionEvent as unknown as { requestPermission?: PermissionFn };
+  const dor = DeviceOrientationEvent as unknown as { requestPermission?: PermissionFn };
+  try {
+    // Fire both requests in the same tap (iOS shows a single "Motion & Orientation" prompt).
+    const results = await Promise.all([
+      typeof dm.requestPermission === "function" ? dm.requestPermission() : "granted",
+      typeof dor.requestPermission === "function" ? dor.requestPermission() : "granted",
+    ]);
+    return results.every((r) => r === "granted");
+  } catch (err) {
+    console.error(err);
+    return false;
+  }
+}
+
+// ---------- Screen: wake lock + landscape ----------
+let wakeLock: { release(): Promise<void> } | null = null;
+async function keepAwake() {
+  try {
+    const wl = (navigator as unknown as { wakeLock?: { request(t: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock;
+    if (wl) wakeLock = await wl.request("screen");
+  } catch (err) {
+    console.warn("wake lock failed", err);
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && wakeLock) keepAwake();
+});
+
+async function lockLandscape() {
+  // Android Chrome needs fullscreen before it allows an orientation lock. iOS supports neither.
+  try {
+    if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+    }
+    const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+    await o.lock?.("landscape");
+  } catch (err) {
+    console.warn("orientation lock not available", err);
+  }
+}
+
+// ---------- Connection ----------
+let conn: DataConnection | null = null;
+let peer: Peer | null = null;
+
+function send(msg: ControllerToGame) {
+  if (conn?.open) conn.send(msg);
+}
+
+function connect() {
+  if (!peer) {
+    peer = new Peer(peerOptions());
+    log("σύνδεση στον server του PeerJS…");
+    peer.on("open", () => {
+      log("server PeerJS OK");
+      openConnection();
+    });
+    peer.on("disconnected", () => setTimeout(() => peer && !peer.destroyed && peer.reconnect(), 1000));
+    peer.on("error", (err) => {
+      console.error(err);
+      log(`σφάλμα: ${err.type}`);
+      if (err.type === "peer-unavailable") setStatus(`Δεν βρέθηκε η οθόνη με κωδικό ${room}. Είναι ανοιχτή;`, "err");
+      else setStatus(`Σφάλμα σύνδεσης: ${err.type}`, "err");
+      retryLater();
+    });
+  } else if (peer.open) {
+    openConnection();
+  }
+}
+
+let retryTimer = 0;
+function retryLater() {
+  clearTimeout(retryTimer);
+  retryTimer = window.setTimeout(() => {
+    if (!conn?.open) connect();
+  }, 3000);
+}
+
+function openConnection() {
+  setStatus(`Σύνδεση με την οθόνη ${room}…`);
+  conn?.close();
+  const c = peer!.connect(peerIdForRoom(room), {
+serialization: "json", reliable: true });
+  conn = c;
+  log(`σύνδεση με την οθόνη ${room}…`);
+  watchIce(c.peerConnection);
+  const timeout = setTimeout(() => {
+    if (c.open || conn !== c) return;
+    log("η οθόνη δεν απάντησε σε 10s, ξαναδοκιμάζω");
+    setStatus("Η οθόνη δεν απαντάει. Ξαναδοκιμάζω…", "err");
+    retryLater();
+  }, 10000);
+  c.on("open", () => {
+    clearTimeout(timeout);
+    log("συνδέθηκε με την οθόνη ✓");
+    setStatus(`Συνδέθηκε με την οθόνη ${room} ✓`, "ok");
+    send({ type: "hello", userAgent: navigator.userAgent });
+  });
+  c.on("data", (d) => {
+    const msg = d as GameToController;
+    if (msg.type === "ping") send({ type: "pong", t: msg.t, phoneT: performance.now() });
+  });
+  c.on("close", () => {
+    if (conn !== c) return;
+    setStatus("Η σύνδεση χάθηκε. Ξαναδοκιμάζω…", "err");
+    retryLater();
+  });
+}
+
+// ---------- Sending raw frames ----------
+function startStreaming() {
+  setInterval(() => {
+    const msg: RawMsg = {
+      type: "raw",
+      t: performance.now(),
+      rotationRate: state.rotationRate,
+      acceleration: state.acceleration,
+      accelerationIncludingGravity: state.accelerationIncludingGravity,
+      orientation: state.orientation,
+      motionInterval: state.motionInterval,
+      motionHz: state.motionHz,
+    };
+    send(msg);
+  }, 1000 / CONFIG.rawSendHz);
+
+  setInterval(() => {
+    const r = state.rotationRate, o = state.orientation;
+    live.textContent =
+      `rotationRate  α ${r.alpha.toFixed(0).padStart(5)}  β ${r.beta.toFixed(0).padStart(5)}  γ ${r.gamma.toFixed(0).padStart(5)} °/s\n` +
+      `orientation   α ${o.alpha.toFixed(0).padStart(5)}  β ${o.beta.toFixed(0).padStart(5)}  γ ${o.gamma.toFixed(0).padStart(5)} °\n` +
+      `αισθητήρας ${state.motionHz} Hz`;
+  }, 100);
+}
+
+// ---------- Buttons ----------
+startBtn.addEventListener("click", async () => {
+  if (!room) {
+    room = normalizeRoom($<HTMLInputElement>("room-input").value);
+    if (!room) return setStatus("Γράψε πρώτα τον κωδικό", "err");
+    $("room-form").hidden = true;
+  }
+  startBtn.disabled = true;
+  log("πατήθηκε Έναρξη");
+
+  // Must be called directly from the tap, before any other await, for iOS to show the prompt.
+  const granted = await requestSensorPermission();
+  if (!granted) {
+    startBtn.disabled = false;
+    setStatus("Δεν δόθηκε άδεια για τους αισθητήρες. Κλείσε και ξανάνοιξε τη σελίδα και πάτα «Επιτρέπεται».", "err");
+    return;
+  }
+
+  log("άδεια αισθητήρων OK");
+  window.addEventListener("devicemotion", onMotion);
+  window.addEventListener("deviceorientation", onOrientation);
+  lockLandscape();
+  keepAwake();
+  if (!peer) connect();
+  startStreaming();
+
+  startBtn.hidden = true;
+  calBtn.hidden = false;
+  live.hidden = false;
+  hint.textContent = "Κράτα το κινητό σαν ρακέτα, σε ουδέτερη θέση, και πάτα «Calibrate».";
+
+  setTimeout(() => {
+    log(state.gotMotion ? `αισθητήρες OK (${state.motionHz} Hz)` : "κανένα δεδομένο κίνησης");
+    if (!state.gotMotion) setStatus("Δεν έρχονται δεδομένα κίνησης από αυτή τη συσκευή/browser.", "err");
+  }, 2000);
+});
+
+calBtn.addEventListener("click", () => {
+  const msg: CalibrateMsg = { type: "calibrate", orientation: { ...state.orientation } };
+  send(msg);
+  navigator.vibrate?.(40);
+  hint.textContent = "Έγινε calibrate ✓ (μπορείς να το ξαναπατήσεις όποτε θέλεις)";
+});
+
+// Connect to the screen as soon as the page opens (sensors start only after "Έναρξη").
+if (room) connect();

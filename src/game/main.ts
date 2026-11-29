@@ -1,0 +1,268 @@
+import Peer, { type DataConnection } from "peerjs";
+import QRCode from "qrcode";
+import { CONFIG, VERSION } from "../config";
+import { log, watchIce } from "../shared/log";
+import type { ControllerToGame, GameToController, RawMsg } from "../shared/protocol";
+import { makeRoomCode, peerIdForRoom, peerOptions } from "../shared/room";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const room = makeRoomCode();
+$("version").textContent = `v${VERSION}`;
+log(`έκδοση ${VERSION}, δωμάτιο ${room}`);
+$("room").textContent = room;
+
+// ---------- Controller URL + QR ----------
+function controllerUrl(): string {
+  const url = new URL(`controller/?room=${room}`, location.href);
+  // On https://localhost the phone can't reach "localhost", so use the LAN IP instead.
+  if ((url.hostname === "localhost" || url.hostname === "127.0.0.1") && __LAN_IP__) {
+    url.hostname = __LAN_IP__;
+  }
+  // Netlify preview/draft addresses ("something--site.netlify.app") are private and the
+  // phone can't open them, so always send the phone to the main site address.
+  const preview = url.hostname.match(/^[^.]+--([^.]+\.netlify\.app)$/);
+  if (preview) {
+    url.hostname = preview[1];
+    log(`προεπισκόπηση Netlify: το QR δείχνει στο ${preview[1]}`);
+  }
+  return url.toString();
+}
+const ctrlUrl = controllerUrl();
+const urlEl = $<HTMLAnchorElement>("url");
+urlEl.href = ctrlUrl;
+urlEl.textContent = ctrlUrl;
+QRCode.toCanvas($<HTMLCanvasElement>("qr"), ctrlUrl, { width: 256, margin: 2 });
+
+function setStatus(text: string, kind: "" | "ok" | "err" = "") {
+  const el = $("status");
+  el.textContent = text;
+  el.className = `status ${kind}`;
+}
+
+// ---------- PeerJS (WebRTC) ----------
+let conn: DataConnection | null = null;
+const peer = new Peer(peerIdForRoom(room), peerOptions());
+
+log("σύνδεση στον server του PeerJS…");
+peer.on("open", () => {
+  log("server PeerJS OK, περιμένω το κινητό");
+  setStatus("Περιμένω το κινητό…");
+});
+peer.on("disconnected", () => {
+  // Lost the signalling server; existing phone connection keeps working, but reconnect for new joins.
+  setTimeout(() => !peer.destroyed && peer.reconnect(), 1000);
+});
+peer.on("error", (err) => {
+  console.error(err);
+  log(`σφάλμα: ${err.type}`);
+  if (err.type === "unavailable-id") setStatus("Ο κωδικός χρησιμοποιείται ήδη. Κάνε ανανέωση της σελίδας.", "err");
+  else if (err.type === "network" || err.type === "server-error")
+    setStatus("Δεν βρέθηκε ο server σηματοδότησης. Έλεγξε το ίντερνετ.", "err");
+  else setStatus(`Σφάλμα: ${err.type}`, "err");
+});
+
+peer.on("connection", (c) => {
+  // Only one phone in step 1: a new phone replaces the old one.
+  if (conn && conn !== c) conn.close();
+  conn = c;
+  log("το κινητό ζητάει σύνδεση…");
+  watchIce(c.peerConnection);
+  c.on("open", () => {
+    log("κινητό συνδέθηκε ✓");
+    setStatus("Το κινητό συνδέθηκε ✓ Πάτα «Έναρξη» στο κινητό.", "ok");
+    $("join").classList.add("connected");
+    send({ type: "welcome", room });
+  });
+  c.on("data", (d) => onMessage(d as ControllerToGame));
+  c.on("close", () => {
+    log("η σύνδεση έκλεισε");
+    if (conn !== c) return;
+    conn = null;
+    setStatus("Το κινητό αποσυνδέθηκε. Σκάναρε ξανά.", "err");
+    $("join").classList.remove("connected");
+    $("ping").textContent = "ping: –";
+    pings.length = 0; uplink.length = 0; clockOffset = null; route = ""; networkRtt = NaN; latest = null;
+  });
+  c.on("error", (e) => {
+    console.error("connection error", e);
+    log(`σφάλμα σύνδεσης: ${e.type}`);
+  });
+});
+
+function send(msg: GameToController) {
+  if (conn?.open) conn.send(msg);
+}
+
+// ---------- Latency ----------
+// Three numbers:
+//  - ping: round trip game → phone → game, as JavaScript sees it.
+//  - network: round trip measured by WebRTC itself (no JavaScript, no phone CPU).
+//  - uplink: phone → game for sensor frames, the one that matters for gameplay.
+//    The two clocks are lined up from the fastest ping (like NTP), then each frame's
+//    send time is compared with its arrival time.
+setInterval(() => send({ type: "ping", t: performance.now() }), CONFIG.pingIntervalMs);
+const pings: { rtt: number; offset: number }[] = [];
+let clockOffset: number | null = null; // phone clock minus game clock
+const uplink: number[] = [];
+
+function onPong(t: number, phoneT: number) {
+  const now = performance.now();
+  const rtt = now - t;
+  pings.push({ rtt, offset: phoneT - (t + rtt / 2) });
+  if (pings.length > 40) pings.shift();
+  clockOffset = pings.reduce((a, b) => (b.rtt < a.rtt ? b : a)).offset;
+}
+
+const median = (xs: number[]) => {
+  if (!xs.length) return NaN;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+};
+
+let route = "";
+let networkRtt = NaN;
+async function readRoute() {
+  const pc = conn?.peerConnection;
+  if (!pc) return;
+  const stats = await pc.getStats();
+  let pair: any = null;
+  stats.forEach((s: any) => {
+    if (s.type === "transport" && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId);
+  });
+  if (!pair) stats.forEach((s: any) => {
+    if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") pair = s;
+  });
+  if (!pair) return;
+  const local = stats.get(pair.localCandidateId), remote = stats.get(pair.remoteCandidateId);
+  const types = [local?.candidateType, remote?.candidateType];
+  route = types.includes("relay")
+    ? "μέσω relay server (αργό)"
+    : types.every((t) => t === "host")
+      ? "απευθείας στο WiFi"
+      : "απευθείας, μέσω router (STUN)";
+  networkRtt = pair.currentRoundTripTime != null ? pair.currentRoundTripTime * 1000 : NaN;
+}
+setInterval(readRoute, 2000);
+
+function renderLatency() {
+  const el = $("ping");
+  if (!conn?.open || !pings.length) return;
+  const rtt = median(pings.slice(-10).map((p) => p.rtt));
+  const up = median(uplink);
+  const parts = [
+    `κινητό→οθόνη ≈ ${isNaN(up) ? "–" : Math.round(up)} ms`,
+    `ping ${Math.round(rtt)} ms`,
+    `δίκτυο ${isNaN(networkRtt) ? "–" : Math.round(networkRtt)} ms`,
+  ];
+  if (route) parts.push(route);
+  el.textContent = parts.join(" · ");
+  el.style.color = !isNaN(up) && up < 50 ? "#8f8" : "#f88";
+}
+setInterval(renderLatency, 250);
+
+// ---------- Incoming data ----------
+const history: { t: number; a: number; b: number; g: number; m: number }[] = [];
+let recvCount = 0;
+let latest: RawMsg | null = null;
+
+function onMessage(msg: ControllerToGame) {
+  switch (msg.type) {
+    case "hello":
+      $("device").textContent = shortUa(msg.userAgent);
+      break;
+    case "pong":
+      onPong(msg.t, msg.phoneT);
+      break;
+    case "calibrate":
+      $("cal-a").textContent = fmt(msg.orientation.alpha);
+      $("cal-b").textContent = fmt(msg.orientation.beta);
+      $("cal-g").textContent = fmt(msg.orientation.gamma);
+      break;
+    case "raw": {
+      if (!latest) {
+        setStatus("Το κινητό συνδέθηκε ✓", "ok");
+        log("έρχονται δεδομένα αισθητήρων ✓");
+      }
+      recvCount++;
+      if (clockOffset != null) {
+        uplink.push(performance.now() - (msg.t - clockOffset));
+        if (uplink.length > 120) uplink.shift();
+      }
+      if (latest && msg.t < latest.t) break; // unordered channel: skip frames older than what we show
+      latest = msg;
+      const r = msg.rotationRate;
+      history.push({ t: performance.now(), a: r.alpha, b: r.beta, g: r.gamma, m: Math.hypot(r.alpha, r.beta, r.gamma) });
+      break;
+    }
+  }
+}
+
+setInterval(() => {
+  $("recv-hz").textContent = String(recvCount);
+  recvCount = 0;
+}, 1000);
+
+// ---------- Rendering ----------
+const fmt = (v: number | null | undefined) => (v == null ? "–" : v.toFixed(1));
+
+function renderNumbers() {
+  if (!latest) return;
+  const m = latest;
+  $("rr-a").textContent = fmt(m.rotationRate.alpha);
+  $("rr-b").textContent = fmt(m.rotationRate.beta);
+  $("rr-g").textContent = fmt(m.rotationRate.gamma);
+  $("acc-x").textContent = fmt(m.acceleration?.x);
+  $("acc-y").textContent = fmt(m.acceleration?.y);
+  $("acc-z").textContent = fmt(m.acceleration?.z);
+  $("accg-x").textContent = fmt(m.accelerationIncludingGravity?.x);
+  $("accg-y").textContent = fmt(m.accelerationIncludingGravity?.y);
+  $("accg-z").textContent = fmt(m.accelerationIncludingGravity?.z);
+  $("ori-a").textContent = fmt(m.orientation.alpha);
+  $("ori-b").textContent = fmt(m.orientation.beta);
+  $("ori-g").textContent = fmt(m.orientation.gamma);
+  $("rr-mag").textContent = fmt(history.at(-1)?.m);
+  $("motion-hz").textContent = String(Math.round(m.motionHz));
+}
+
+const graph = $<HTMLCanvasElement>("graph");
+const g = graph.getContext("2d")!;
+
+function renderGraph() {
+  const w = graph.width, h = graph.height, now = performance.now();
+  const span = CONFIG.graphSeconds * 1000;
+  while (history.length && history[0].t < now - span) history.shift();
+
+  g.clearRect(0, 0, w, h);
+  const max = 720; // deg/s shown at the top/bottom edge
+  const y = (v: number) => h / 2 - (v / max) * (h / 2);
+  g.strokeStyle = "#ffffff22";
+  g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+
+  const series: [keyof (typeof history)[0], string][] = [["a", "#ff6b6b"], ["b", "#4dabf7"], ["g", "#ffd43b"], ["m", "#ffffff"]];
+  for (const [key, color] of series) {
+    g.strokeStyle = color;
+    g.lineWidth = key === "m" ? 2 : 1.5;
+    g.beginPath();
+    history.forEach((p, i) => {
+      const px = w - ((now - p.t) / span) * w;
+      const py = y(p[key]);
+      i ? g.lineTo(px, py) : g.moveTo(px, py);
+    });
+    g.stroke();
+  }
+}
+
+function frame() {
+  renderNumbers();
+  renderGraph();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function shortUa(ua: string): string {
+  if (/iPhone|iPad/.test(ua)) return "· iPhone/iPad";
+  const m = ua.match(/Android [\d.]+; ([^;)]+)/);
+  if (m) return `· Android ${m[1]}`;
+  return "";
+}
