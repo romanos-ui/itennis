@@ -4,6 +4,7 @@ import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
 import type { ControllerToGame, GameToController, RawMsg } from "../shared/protocol";
 import { makeRoomCode, peerIdForRoom, peerOptions } from "../shared/room";
+import { Relay } from "../shared/relay";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -90,8 +91,23 @@ peer.on("connection", (c) => {
   });
 });
 
+// ---------- Fallback relay ----------
+let lastRelayMsg = 0;
+const relay = new Relay(room, "game", (m) => {
+  if (!viaRelay()) {
+    log("κινητό συνδέθηκε μέσω relay ✓");
+    setStatus("Το κινητό συνδέθηκε ✓ (μέσω relay)", "ok");
+    $("join").classList.add("connected");
+  }
+  lastRelayMsg = performance.now();
+  onMessage(m as ControllerToGame);
+});
+relay.start();
+const viaRelay = () => !conn?.open && performance.now() - lastRelayMsg < 3000;
+
 function send(msg: GameToController) {
   if (conn?.open) conn.send(msg);
+  else relay.send(msg);
 }
 
 // ---------- Latency ----------
@@ -147,15 +163,16 @@ setInterval(readRoute, 2000);
 
 function renderLatency() {
   const el = $("ping");
-  if (!conn?.open || !pings.length) return;
+  if ((!conn?.open && !viaRelay()) || !pings.length) return;
   const rtt = median(pings.slice(-10).map((p) => p.rtt));
   const up = median(uplink);
   const parts = [
     `κινητό→οθόνη ≈ ${isNaN(up) ? "–" : Math.round(up)} ms`,
     `ping ${Math.round(rtt)} ms`,
-    `δίκτυο ${isNaN(networkRtt) ? "–" : Math.round(networkRtt)} ms`,
   ];
-  if (route) parts.push(route);
+  if (conn?.open) parts.push(`δίκτυο ${isNaN(networkRtt) ? "–" : Math.round(networkRtt)} ms`);
+  if (conn?.open && route) parts.push(route);
+  else if (viaRelay()) parts.push("μέσω relay στο ίντερνετ");
   el.textContent = parts.join(" · ");
   el.style.color = !isNaN(up) && up < 50 ? "#8f8" : "#f88";
 }

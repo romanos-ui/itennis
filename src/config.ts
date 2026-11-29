@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "1.6";
+export const VERSION = "1.7";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -14,6 +14,15 @@ export const CONFIG = {
    */
   peerHost: (import.meta.env.VITE_PEER_HOST as string | undefined) ?? "",
   peerPort: Number(import.meta.env.VITE_PEER_PORT ?? 443),
+  /** Public MQTT brokers (secure WebSocket) used as a fallback relay, tried in order. */
+  relayUrls: import.meta.env.VITE_RELAY_URL ? [import.meta.env.VITE_RELAY_URL as string] : [
+    "wss://broker.emqx.io:8084/mqtt",
+    "wss://broker.hivemq.com:8884/mqtt",
+    "wss://test.mosquitto.org:8081/mqtt",
+  ],
+  relayTopicPrefix: "itennis-v1",
+  /** Use the relay only if no direct WebRTC link within this many ms. */
+  directTimeoutMs: 4000,
   /** How often the phone sends raw sensor frames (Hz). */
   rawSendHz: 60,
   /** How often the game measures round-trip latency (ms). */

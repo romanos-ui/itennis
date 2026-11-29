@@ -3,6 +3,7 @@ import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
 import type { CalibrateMsg, ControllerToGame, GameToController, RawMsg, Vec3 } from "../shared/protocol";
 import { normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
+import { Relay } from "../shared/relay";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const startBtn = $<HTMLButtonElement>("start");
@@ -11,6 +12,8 @@ const hint = $("hint");
 const live = $("live");
 
 function setStatus(text: string, kind: "" | "ok" | "err" = "") {
+  // While the relay carries the data, WebRTC retry errors are only logged.
+  if (kind !== "ok" && relayLinked && !text.includes("άδεια")) return;
   const el = $("status");
   el.textContent = text;
   el.className = `status ${kind}`;
@@ -113,11 +116,39 @@ async function lockLandscape() {
 let conn: DataConnection | null = null;
 let peer: Peer | null = null;
 
+// Fallback relay: starts if there's no direct link after CONFIG.directTimeoutMs.
+let relay: Relay | null = null;
+let relayLinked = false;
+function startRelay() {
+  if (relay || !room) return;
+  log("δεν βρέθηκε απευθείας δρόμος, δοκιμάζω relay");
+  relay = new Relay(room, "phone", (m) => {
+    const msg = m as GameToController;
+    if (!relayLinked && !conn?.open) {
+      relayLinked = true;
+      log("συνδέθηκε με την οθόνη μέσω relay ✓");
+      setStatus(`Συνδέθηκε με την οθόνη ${room} ✓ (relay)`, "ok");
+    }
+    if (msg.type === "ping") send({ type: "pong", t: msg.t, phoneT: performance.now() });
+  });
+  relay.start();
+  // Announce ourselves so the screen notices us even before sensor data starts.
+  const hello = setInterval(() => {
+    if (conn?.open) return clearInterval(hello);
+    relay?.send({ type: "hello", userAgent: navigator.userAgent });
+    if (relayLinked) clearInterval(hello);
+  }, 1000);
+}
+
 function send(msg: ControllerToGame) {
   if (conn?.open) conn.send(msg);
+  else relay?.send(msg);
 }
 
 function connect() {
+  setTimeout(() => {
+    if (!conn?.open) startRelay();
+  }, CONFIG.directTimeoutMs);
   if (!peer) {
     peer = new Peer(peerOptions());
     log("σύνδεση στον server του PeerJS…");
