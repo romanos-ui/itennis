@@ -8,7 +8,7 @@
   </head>
   <body>
     <header>
-      <h1>iTennis <small>βήμα 5: 3D · <span id="version"></span></small></h1>
+      <h1>iTennis <small><span id="version"></span></small></h1>
       <div id="ping" class="ping">ping: –</div>
     </header>
     <main>
@@ -27,10 +27,17 @@
             <div class="opts" id="opt-sets">
               <button data-v="1" class="on">1 σετ</button><button data-v="3">3 σετ</button>
             </div>
+            <div class="opts" id="opt-assist" title="Πόσο τρέχει ο παίκτης μόνος του">
+              <span class="opt-label">Τρέξιμο:</span><button data-v="auto">🤖 Αυτόματο</button><button data-v="half" class="on">🤝 Μισό-μισό</button><button data-v="manual">🕹️ Μόνο εσύ</button>
+            </div>
+            <div class="opts" id="opt-powers">
+              <span class="opt-label">Σούπερ δυνάμεις:</span><button data-v="0" class="on">Όχι</button><button data-v="1">⚡ Ναι</button>
+            </div>
             <div id="stats" class="stats-box hidden"></div>
             <button id="play" class="play-btn">Ξεκίνα ▶</button>
             <p class="muted">ή κάνε ένα χτύπημα με το κινητό</p>
-            <p class="help">Ο παίκτης σου τρέχει μόνος του. Εσύ χτυπάς τη στιγμή που η μπάλα φτάνει δίπλα του.<br />
+            <p class="help">Τρέξε σύροντας τον αντίχειρα στη λωρίδα του κινητού (ή ← →). Στο «Μισό-μισό» ο παίκτης σε βοηθάει λίγο, στο «Αυτόματο» τρέχει μόνος του.<br />
+              Χτύπα τη στιγμή που η μπάλα φτάνει δίπλα σου.<br />
               Νωρίς = η μπάλα πάει αριστερά, αργά = δεξιά (στο forehand). Ψηλή μπάλα + χτύπημα από ψηλά = καρφί.<br />
               Χωρίς κινητό: F forehand · B backhand · S από ψηλά · Space πέτα την μπάλα · D debug</p>
           </div>

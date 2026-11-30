@@ -24,3 +24,18 @@ button:disabled { opacity: 0.5; }
 @keyframes flash { from { transform: scale(1.3); color: #fff; } to { transform: scale(1); } }
 button.toss { background: #ffb347; padding: 22px; font-size: 22px; }
 .ready { min-height: 1.2em; font-size: 15px; color: #ffb347; }
+
+.pad-wrap { display: flex; gap: 10px; align-items: center; width: min(94vw, 640px); }
+.pad-wrap[hidden] { display: none; }
+.pad {
+  position: relative; flex: 1; height: 96px; border-radius: 48px; background: #0006; border: 2px solid #d7f34a66;
+  touch-action: none; overflow: hidden;
+}
+.pad.active { border-color: #d7f34a; }
+.knob {
+  position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%;
+  background: #d7f34a; box-shadow: 0 0 14px #d7f34a88; transition: transform 0.08s;
+}
+.pad.active .knob { transition: none; }
+.pad-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 14px; opacity: 0.6; pointer-events: none; }
+.pad-flip { font-size: 26px; width: 64px; height: 64px; border-radius: 50%; border: 0; background: #fff; color: #0f3d2e; }

@@ -140,6 +140,17 @@ export class Sfx {
     [784, 988, 1319].forEach((f, i) => this.tone(f, 0.18, 0.12, "triangle", i * 0.06));
   }
 
+  /** A power-up appears: a soft magical shimmer. */
+  orb() {
+    [1047, 1319, 1568, 2093].forEach((f, i) => this.tone(f, 0.25, 0.05, "sine", i * 0.05));
+  }
+
+  /** Someone picked up a power: a fast rising "whoosh" + chord. */
+  powerup() {
+    this.tone(300, 0.35, 0.12, "sawtooth", 0, 1200);
+    [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.3, 0.1, "square", 0.08 + i * 0.05));
+  }
+
   fanfare(win: boolean) {
     const notes = win ? [523, 659, 784, 1047, 784, 1047] : [392, 349, 330, 262];
     notes.forEach((f, i) => this.tone(f, 0.35, 0.18, "square", i * 0.16));

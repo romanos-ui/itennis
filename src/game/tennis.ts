@@ -66,6 +66,39 @@ export interface LogEntry {
   [k: string]: unknown;
 }
 
+export type Assist = "auto" | "half" | "manual";
+export type PowerKind = "fire" | "slow" | "magnet" | "perfect" | "freeze" | "ghost" | "giant";
+/** "frozen" is what the opponent gets from a "freeze". */
+type ActiveKind = Exclude<PowerKind, "freeze"> | "frozen";
+
+export const POWERS: Record<PowerKind | "frozen", { emoji: string; name: string; desc: string }> = {
+  fire: { emoji: "🔥", name: "Φωτιά", desc: "τα χτυπήματά σου πάνε πιο δυνατά" },
+  slow: { emoji: "🐢", name: "Αργή κίνηση", desc: "η μπάλα έρχεται αργά σε σένα" },
+  magnet: { emoji: "🧲", name: "Μαγνήτης", desc: "τρέχεις μόνος σου στη μπάλα" },
+  perfect: { emoji: "🎯", name: "Σημάδι", desc: "κάθε χτύπημα στην ώρα του βγαίνει τέλειο" },
+  freeze: { emoji: "🧊", name: "Πάγωμα", desc: "ο αντίπαλος δεν κουνιέται" },
+  ghost: { emoji: "👻", name: "Αόρατη μπάλα", desc: "η μπάλα σου χάνεται πάνω από το φιλέ" },
+  giant: { emoji: "🦍", name: "Γίγαντας", desc: "φτάνεις πολύ πιο μακριά" },
+  frozen: { emoji: "🧊", name: "Παγωμένος", desc: "" },
+};
+const POWER_KINDS = Object.keys(POWERS).filter((k) => k !== "frozen") as PowerKind[];
+
+interface Orb {
+  x: number;
+  y: number;
+  kind: PowerKind;
+  born: number;
+  until: number;
+}
+
+interface ActivePower {
+  who: Who;
+  kind: ActiveKind;
+  until: number;
+}
+
+type BallLook = "normal" | "fire" | "ghost";
+
 type State = "menu" | "serve" | "toss" | "rally" | "pointOver" | "faultPause" | "matchOver";
 
 export interface TennisOptions {
@@ -86,6 +119,9 @@ export interface Snapshot {
   difficulty: string;
   popups: { text: string; sub?: string; color: string; ttl: number; big?: boolean }[];
   fx: [string, unknown[]][];
+  orb: { x: number; y: number; kind: PowerKind; age: number; ttl: number } | null;
+  powers: { who: Who; kind: ActiveKind; ttl: number }[];
+  look: BallLook;
 }
 
 export class Tennis {
@@ -128,6 +164,19 @@ export class Tennis {
   private fxQueue: [string, unknown[]][] = [];
   /** When set, the court is drawn in 3D and this canvas only carries the score and messages. */
   court3d: Court3D | null = null;
+  /** How much the game moves people's players for them (see CONFIG.move). */
+  assist: Assist = "half";
+  /** "Σούπερ δυνάμεις" mode. */
+  powersOn = false;
+  private moveIn: [number, number] = [0, 0];
+  private moveAt: [number, number] = [-9, -9];
+  private orb: Orb | null = null;
+  private nextOrbAt = 0;
+  private powers: ActivePower[] = [];
+  /** Ball flight speed: below 1 while the receiver has "slow motion". Fixed for each shot. */
+  private flightScale = 1;
+  private look: BallLook = "normal";
+  private remoteLook: BallLook = "normal";
 
   get twoPlayer() {
     return this.human[1];
@@ -152,13 +201,32 @@ export class Tennis {
     this.log = [];
     this.matchStart = this.now;
     this.sfx.stopMusic();
-    this.record("start", { difficulty: twoPlayer ? "2 players" : difficulty, sets });
+    this.powers = [];
+    this.orb = null;
+    this.nextOrbAt = this.now + CONFIG.powers.firstAfter;
+    this.moveIn = [0, 0];
+    this.record("start", { difficulty: twoPlayer ? "2 players" : difficulty, sets, assist: this.assist, powers: this.powersOn });
     this.newPoint();
   }
 
   private record(kind: string, data: Record<string, unknown> = {}) {
     const sc = this.score;
     this.log.push({ t: Math.round((this.now - this.matchStart) * 10) / 10, kind, score: `${sc.games[0]}-${sc.games[1]} ${sc.points[0]}-${sc.points[1]}`, ...data });
+  }
+
+  /** Thumb strip / arrow keys: -1 = run left, 1 = right (as that player sees the court), 0 = stop. */
+  setMove(who: Who, x: number) {
+    this.moveIn[who] = Math.max(-1, Math.min(1, x || 0));
+    this.moveAt[who] = this.now;
+  }
+
+  private has(w: Who, kind: ActiveKind) {
+    return this.powers.some((p) => p.who === w && p.kind === kind && p.until > this.now);
+  }
+
+  /** Does this player run by themselves right now (no thumb needed)? */
+  private autoRun(w: Who) {
+    return !this.human[w] || this.assist === "auto" || this.has(w, "magnet");
   }
 
   /** The player tapped "toss" on the phone (or pressed Space). t = game time in seconds. */
@@ -204,7 +272,8 @@ export class Tennis {
     if (this.state !== "rally") return void result(`ignored: ${this.state}`);
     const e = this.expect;
     if (!e || e.who !== who || e.done) return void result("ignored: no ball to hit");
-    const err = t - e.t;
+    let err = t - e.t;
+    if (this.has(who, "perfect") && Math.abs(err) <= H.window) err = 0;
     if (err < -H.window - 0.15) {
       result("too early", { errMs: Math.round(err * 1000) });
       return this.popup("Πολύ νωρίς!", this.who(who), "#ffd43b");
@@ -213,6 +282,15 @@ export class Tennis {
       e.done = true;
       result("too late", { errMs: Math.round(err * 1000) });
       return this.popup("Αργά!", this.who(who, "η μπάλα πέρασε"), "#ff8787");
+    }
+    if (!this.autoRun(who) || this.has(who, "giant")) {
+      const reach = H.reach * (this.has(who, "giant") ? 2 : 1);
+      const dist = Math.abs(me.x - e.at.x);
+      if (dist > reach) {
+        e.done = true;
+        result("too far", { distM: Math.round(dist * 10) / 10 });
+        return this.popup("Μακριά!", this.who(who, "δεν έφτασες τη μπάλα · τρέξε με τον αντίχειρα"), "#ff8787");
+      }
     }
     e.done = true;
     const smash = side === "overhead" && e.high;
@@ -274,12 +352,16 @@ export class Tennis {
     this.ball.live = false;
     this.expect = null;
     this.faults = 0;
+    this.flightScale = 1;
+    this.look = "normal";
     this.callText = sc.call();
     this.fx("say", sc.spoken(this.spokenNames));
     this.setState("serve");
   }
 
   private secondServe() {
+    this.flightScale = 1;
+    this.look = "normal";
     this.ball.visible = false;
     this.ball.live = false;
     this.expect = null;
@@ -348,9 +430,14 @@ export class Tennis {
       }
     }
 
-    // Players move towards their targets.
+    // Players move towards their targets (people steer sideways themselves unless on "auto").
     for (const w of [0, 1] as Who[]) {
       const pl = this.players[w];
+      if (this.has(w, "frozen")) continue;
+      if (this.state === "rally" && !this.autoRun(w)) {
+        this.steer(w, dt);
+        continue;
+      }
       const speed = this.human[w] ? CONFIG.hit.runSpeed : CONFIG.ai[this.difficulty].runSpeed;
       const dx = pl.tx - pl.x, dy = pl.ty - pl.y;
       const d = Math.hypot(dx, dy);
@@ -360,6 +447,7 @@ export class Tennis {
         pl.y += (dy / d) * m;
       }
     }
+    if (this.powersOn) this.stepPowers();
 
     // Computer starts running after its reaction time.
     const e = this.expect;
@@ -370,7 +458,8 @@ export class Tennis {
       if (now >= e.t) {
         e.done = true;
         const reach = Math.hypot(this.players[1].x + -0.5 - e.at.x, (this.players[1].y - e.at.y) * 0.5);
-        if (reach <= ai.reach) this.aiShot(e);
+        const boost = (this.has(1, "giant") ? 2 : 1) * (this.has(1, "magnet") ? 1.5 : 1);
+        if (reach <= ai.reach * boost) this.aiShot(e);
       }
     }
     // People: run to the ball automatically (ball on the forehand side).
@@ -394,7 +483,104 @@ export class Tennis {
     }
 
     if (this.state !== "rally" && this.state !== "pointOver" && this.state !== "faultPause") return;
-    this.moveBall(dt);
+    this.moveBall(dt * this.flightScale);
+  }
+
+  /** A person's player: thumb input sideways plus some of the automatic help; depth stays automatic. */
+  private steer(w: Who, dt: number) {
+    const pl = this.players[w];
+    const speed = CONFIG.move.speed;
+    const dy = pl.ty - pl.y;
+    if (Math.abs(dy) > 1e-3) pl.y += Math.sign(dy) * Math.min(Math.abs(dy), CONFIG.hit.runSpeed * dt);
+    const input = this.now - this.moveAt[w] < 1 ? this.moveIn[w] : 0;
+    const dir = w === 0 ? 1 : -1; // Player 2 looks at the court from the other end
+    const a = CONFIG.move[this.assist];
+    const dx = pl.tx - pl.x;
+    const pull = Math.abs(dx) < a.magnetM ? 1 : a.pull;
+    let help = Math.sign(dx) * Math.min(Math.abs(dx) / dt, speed) * pull;
+    // Pushing the other way: you win, the help steps aside.
+    if (input && Math.sign(input * dir) !== Math.sign(dx)) help *= 1 - Math.abs(input);
+    const v = Math.max(-speed, Math.min(speed, input * dir * speed + help));
+    const lim = HALF_W_DOUBLES + 1.5;
+    pl.x = Math.max(-lim, Math.min(lim, pl.x + v * dt));
+  }
+
+  // ---------------------------------------------------------------- super powers
+
+  private stepPowers() {
+    const now = this.now;
+    const P = CONFIG.powers;
+    this.powers = this.powers.filter((p) => p.until > now);
+    if (this.orb && now > this.orb.until) {
+      this.orb = null;
+      this.nextOrbAt = now + P.everyMin + Math.random() * (P.everyMax - P.everyMin);
+    }
+    if (!this.orb && this.state === "rally" && now >= this.nextOrbAt) {
+      const side: Who = Math.random() < 0.5 ? 0 : 1;
+      // Half of them near the baseline (run to grab them), half further in (hit your shot onto them).
+      const depth = Math.random() < 0.5 ? 0.3 + Math.random() * 3 : 4 + Math.random() * (NET_Y - 7);
+      this.orb = {
+        x: (Math.random() * 2 - 1) * (HALF_W - 0.7),
+        y: side === 0 ? depth : L - depth,
+        kind: POWER_KINDS[Math.floor(Math.random() * POWER_KINDS.length)],
+        born: now,
+        until: now + P.orbLife,
+      };
+      this.popup(`⚡ Σούπερ δύναμη ${POWERS[this.orb.kind].emoji}`, "τρέξε να την πάρεις ή ρίξε τη μπάλα σου πάνω της", "#e599f7");
+      this.fx("orb");
+      this.record("orb", { power: this.orb.kind, side });
+    }
+    if (this.orb && this.state === "rally") {
+      for (const w of [0, 1] as Who[]) {
+        const pl = this.players[w];
+        if (Math.hypot(pl.x - this.orb.x, pl.y - this.orb.y) < P.pickup) return this.grant(w, "ran");
+      }
+    }
+  }
+
+  private grant(w: Who, how: string) {
+    const orb = this.orb;
+    if (!orb) return;
+    const P = CONFIG.powers;
+    this.orb = null;
+    this.nextOrbAt = this.now + P.everyMin + Math.random() * (P.everyMax - P.everyMin);
+    const o = (1 - w) as Who;
+    const info = POWERS[orb.kind];
+    if (orb.kind === "freeze") {
+      this.powers = this.powers.filter((p) => !(p.who === o && p.kind === "frozen"));
+      this.powers.push({ who: o, kind: "frozen", until: this.now + P.freeze });
+    } else {
+      this.powers = this.powers.filter((p) => !(p.who === w && p.kind === orb.kind));
+      this.powers.push({ who: w, kind: orb.kind, until: this.now + P.duration });
+    }
+    const name = this.twoPlayer ? this.names[w] : w === 0 ? "Εσύ" : "Ο υπολογιστής";
+    this.popup(`${info.emoji} ${info.name}!`, `${name}: ${orb.kind === "freeze" ? `${this.twoPlayer ? this.names[o] : o === 0 ? "εσύ" : "ο υπολογιστής"} παγώνει ${P.freeze} δευτ.` : info.desc}`, "#e599f7", true);
+    this.fx("powerup");
+    this.record("power", { who: w, power: orb.kind, how });
+  }
+
+  /** The ball passed through or bounced near the orb: the hitter gets it. */
+  private ballNearOrb(bounce: boolean) {
+    const orb = this.orb;
+    if (!orb || !this.ball.live || this.state !== "rally") return;
+    const b = this.ball.p;
+    const d = bounce ? Math.hypot(b.x - orb.x, b.y - orb.y) : Math.hypot(b.x - orb.x, b.y - orb.y, b.z - 1);
+    if (d < (bounce ? CONFIG.powers.bouncePickup : 0.7)) this.grant(this.lastHitter, bounce ? "bounce" : "hit it");
+  }
+
+  /** Start of a shot's flight: slow motion and the ball's look depend on who has which power. */
+  private beginFlight(hitter: Who) {
+    const receiver = (1 - hitter) as Who;
+    this.flightScale = this.has(receiver, "slow") ? CONFIG.powers.slowMotion : 1;
+    this.look = this.has(hitter, "fire") ? "fire" : this.has(hitter, "ghost") ? "ghost" : "normal";
+  }
+
+  /** What the ball looks like right now ("ghost" = hidden while it flies to the receiver). */
+  private ballLook(): BallLook {
+    if (this.look !== "ghost") return this.look;
+    const b = this.ball;
+    const onReceiverSide = this.lastHitter === 0 ? b.p.y > NET_Y + 0.5 : b.p.y < NET_Y - 0.5;
+    return b.live && onReceiverSide && this.bounces === 0 ? "ghost" : "normal";
   }
 
   private moveBall(dt: number) {
@@ -407,6 +593,7 @@ export class Tennis {
     b.p.z += b.v.z * dt;
     if (this.trail.length > 14) this.trail.shift();
     this.trail.push({ ...b.p });
+    if (this.orb) this.ballNearOrb(false);
 
     // Net
     if ((prevY - NET_Y) * (b.p.y - NET_Y) < 0 && b.p.z < NET_H && Math.abs(b.p.x) < HALF_W_DOUBLES + 0.9) {
@@ -428,6 +615,7 @@ export class Tennis {
       b.v.y *= 0.86;
       if (Math.abs(b.v.z) < 0.8) b.v.z = 0;
       this.fx("bounce", b.p.y > NET_Y);
+      if (this.orb) this.ballNearOrb(true);
       if (b.live) this.onBounce();
     }
     // Ball got past the receiver after a good bounce: winner (don't wait for the second bounce).
@@ -536,6 +724,7 @@ export class Tennis {
       this.opts.onHit?.(server, power);
       this.popup(`${Math.round(Math.hypot(this.ball.v.x, this.ball.v.y) * 3.6)} km/h`, undefined, "#fff");
     }
+    this.beginFlight(server);
     this.planReturn((1 - server) as Who);
   }
 
@@ -563,8 +752,9 @@ export class Tennis {
     let ty = L - 5.5 + power * 4.5 - (Math.abs(err) / H.window) * 2;
     let speed = H.shotSpeedMin + (H.shotSpeedMax - H.shotSpeedMin) * power + (q.label === "Τέλειο!" ? 3 : 0);
     let clear: number | null = 1.15;
+    if (this.has(who, "fire")) speed *= CONFIG.powers.fireSpeed;
     if (smash) {
-      speed = H.smashSpeed;
+      speed = H.smashSpeed * (this.has(who, "fire") ? CONFIG.powers.fireSpeed : 1);
       ty = L - 4 - Math.random() * 3;
       tx = oppX > 0 ? -2.8 : 2.8;
       clear = 0.95;
@@ -591,12 +781,15 @@ export class Tennis {
     const pl = this.players[1];
     pl.swingAt = this.now;
     pl.swingSide = e.high ? "overhead" : e.at.x > pl.x ? "forehand" : "backhand";
-    const err = Math.random() < ai.errorRate;
+    // Couldn't see your ghost ball: more mistakes. Has "perfect": none.
+    const errorRate = this.has(1, "perfect") ? 0 : ai.errorRate + (this.look === "ghost" ? 0.35 : 0);
+    const err = Math.random() < errorRate;
     let tx = (Math.random() * 2 - 1) * (HALF_W - 0.8);
     let ty = 1.2 + Math.random() * 4.5;
     let speed = ai.shotSpeedMin + Math.random() * (ai.shotSpeedMax - ai.shotSpeedMin);
     let clear: number | null = 1.15;
     if (e.high) speed *= 1.3;
+    if (this.has(1, "fire")) speed *= CONFIG.powers.fireSpeed;
     const lob = !e.high && Math.random() < ai.lobRate;
     if (lob) {
       speed = 9;
@@ -622,6 +815,7 @@ export class Tennis {
     this.ball.live = true;
     this.players[who].swingAt = this.now;
     this.fx("hit", power, who !== this.view);
+    this.beginFlight(who);
     this.planReturn((1 - who) as Who);
   }
 
@@ -658,7 +852,7 @@ export class Tennis {
       sim.p.x += sim.v.x * dt;
       sim.p.y += sim.v.y * dt;
       sim.p.z += sim.v.z * dt;
-      t += dt;
+      t += dt / this.flightScale;
       if ((prevY - NET_Y) * (sim.p.y - NET_Y) < 0 && sim.p.z < NET_H) return (this.expect = null);
       if (sim.p.z < 0 && sim.v.z < 0) {
         if (bounced) break;
@@ -694,7 +888,7 @@ export class Tennis {
   // ---------------------------------------------------------------- sounds + online
 
   /** Play a sound here and also on the friend's screen (online match). */
-  private fx(name: "hit" | "bounce" | "net" | "applause" | "groan" | "perfect" | "fanfare" | "say", ...args: unknown[]) {
+  private fx(name: "hit" | "bounce" | "net" | "applause" | "groan" | "perfect" | "fanfare" | "say" | "orb" | "powerup", ...args: unknown[]) {
     this.playFx(name, args);
     this.fxQueue.push([name, args]);
     if (this.fxQueue.length > 50) this.fxQueue.shift();
@@ -722,6 +916,9 @@ export class Tennis {
       difficulty: this.difficulty,
       popups: this.popups.filter((p) => p.until > this.now).map((p) => ({ text: p.text, sub: p.sub, color: p.color, ttl: p.until - this.now, big: p.big })),
       fx,
+      orb: this.orb ? { x: this.orb.x, y: this.orb.y, kind: this.orb.kind, age: this.now - this.orb.born, ttl: this.orb.until - this.now } : null,
+      powers: this.powers.filter((p) => p.until > this.now).map((p) => ({ who: p.who, kind: p.kind, ttl: p.until - this.now })),
+      look: this.ballLook(),
     };
   }
 
@@ -745,6 +942,9 @@ export class Tennis {
     this.difficulty = s.difficulty as keyof typeof CONFIG.ai;
     this.popups = s.popups.map((p) => ({ text: p.text, sub: p.sub, color: p.color, until: now + p.ttl, big: p.big }));
     for (const [name, args] of s.fx) this.playFx(name, args);
+    this.orb = s.orb ? { x: s.orb.x, y: s.orb.y, kind: s.orb.kind, born: now - s.orb.age, until: now + s.orb.ttl } : null;
+    this.powers = (s.powers ?? []).map((p) => ({ who: p.who, kind: p.kind, until: now + p.ttl }));
+    this.remoteLook = s.look ?? "normal";
   }
 
   // ---------------------------------------------------------------- stats
@@ -780,6 +980,8 @@ export class Tennis {
       pointsWon: n((e) => e.kind === "point" && e.winner === who),
       pointsLost: n((e) => e.kind === "point" && e.winner === o),
       ignored: sw.filter((e) => String(e.result).startsWith("ignored")).length,
+      tooFar: sw.filter((e) => e.result === "too far").length,
+      powers: n((e) => e.kind === "power" && e.who === who),
     };
   }
 
@@ -789,7 +991,7 @@ export class Tennis {
     const sc = this.score;
     const lines = [
       `iTennis report · ${header}`,
-      `${this.twoPlayer ? "2 players" : `difficulty ${this.difficulty}`} · best of ${sc.bestOf} · sets ${sc.setsText() || "-"} · now ${sc.games[0]}-${sc.games[1]} (${sc.points[0]}-${sc.points[1]})`,
+      `${this.twoPlayer ? "2 players" : `difficulty ${this.difficulty}`} · move ${this.assist} · powers ${this.powersOn ? "on" : "off"} · best of ${sc.bestOf} · sets ${sc.setsText() || "-"} · now ${sc.games[0]}-${sc.games[1]} (${sc.points[0]}-${sc.points[1]})`,
       `stats ${this.twoPlayer ? "P1 " : ""}${JSON.stringify(s)}`,
       ...(this.twoPlayer ? [`stats P2 ${JSON.stringify(this.stats(1))}`] : []),
       "events (t s · kind · games points · data):",
@@ -835,15 +1037,23 @@ export class Tennis {
   private render() {
     const c = this.ctx;
     const W = this.canvas.width, H = this.canvas.height;
+    const look = this.remote ? this.remoteLook : this.ballLook();
     if (this.court3d) {
+      const orb = this.orb ? { x: this.orb.x, y: this.orb.y, z: this.orbZ() } : null;
       this.court3d.render({
         ball: { ...this.ball.p, visible: this.ball.visible },
         trail: this.trail,
-        players: this.players.map((p) => ({ x: p.x, y: p.y, swingAge: this.now - p.swingAt, swingSide: p.swingSide })),
+        players: this.players.map((p, i) => ({ x: p.x, y: p.y, swingAge: this.now - p.swingAt, swingSide: p.swingSide, scale: this.playerScale(i as Who), frozen: this.has(i as Who, "frozen") })),
         view: this.view,
         now: this.now,
+        look,
+        orb,
       });
       c.clearRect(0, 0, W, H);
+      if (orb) {
+        const p = this.court3d.project(orb.x, orb.y, orb.z);
+        if (p) this.drawOrbIcon(p.x, p.y, p.s);
+      }
       this.drawHud();
       return;
     }
@@ -887,12 +1097,56 @@ export class Tennis {
     // Far side first (painter's order): opponent, ball if far, net, ball if near, you.
     const near = this.view, far = (1 - near) as Who;
     const ballFar = near === 0 ? this.ball.p.y > NET_Y : this.ball.p.y < NET_Y;
+    const orbFar = this.orb && (near === 0 ? this.orb.y > NET_Y : this.orb.y < NET_Y);
     this.drawPlayer(far);
-    if (ballFar) this.drawBall();
+    if (orbFar) this.drawOrb();
+    if (ballFar) this.drawBall(look);
     this.drawNet();
-    if (!ballFar) this.drawBall();
+    if (this.orb && !orbFar) this.drawOrb();
+    if (!ballFar) this.drawBall(look);
     this.drawPlayer(near);
     this.drawHud();
+  }
+
+  private orbZ() {
+    return 1 + 0.15 * Math.sin(this.now * 4);
+  }
+
+  private playerScale(w: Who) {
+    return this.has(w, "giant") ? 1.5 : 1;
+  }
+
+  private drawOrb() {
+    const o = this.orb!;
+    const sh = this.proj(o.x, o.y, 0);
+    const c = this.ctx;
+    c.fillStyle = "rgba(190, 75, 219, 0.35)";
+    c.beginPath();
+    c.ellipse(sh.x, sh.y, 0.5 * sh.s, 0.15 * sh.s, 0, 0, Math.PI * 2);
+    c.fill();
+    const p = this.proj(o.x, o.y, this.orbZ());
+    this.drawOrbIcon(p.x, p.y, p.s);
+  }
+
+  /** The power-up: a glowing bubble with its emoji, blinking in its last 2 seconds. */
+  private drawOrbIcon(x: number, y: number, s: number) {
+    const o = this.orb!;
+    const c = this.ctx;
+    const left = o.until - this.now;
+    if (left < 2 && Math.floor(this.now * 8) % 2 === 0) return;
+    const r = Math.max(14, 0.45 * s);
+    const g = c.createRadialGradient(x, y, r * 0.2, x, y, r * 1.6);
+    g.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+    g.addColorStop(0.45, "rgba(229, 153, 247, 0.8)");
+    g.addColorStop(1, "rgba(190, 75, 219, 0)");
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(x, y, r * 1.6, 0, Math.PI * 2);
+    c.fill();
+    c.font = `${Math.round(r * 1.1)}px system-ui, sans-serif`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText(POWERS[o.kind].emoji, x, y + 1);
   }
 
   private drawNet() {
@@ -927,40 +1181,43 @@ export class Tennis {
     }
   }
 
-  private drawBall() {
+  private drawBall(look: BallLook) {
     const b = this.ball;
     if (!b.visible) return;
     const c = this.ctx;
+    if (look === "ghost") c.globalAlpha = 0.06;
     const sh = this.proj(b.p.x, b.p.y, 0);
     c.fillStyle = "rgba(0,0,0,0.35)";
     c.beginPath();
     c.ellipse(sh.x, sh.y, Math.max(2, 0.12 * sh.s), Math.max(1, 0.05 * sh.s), 0, 0, Math.PI * 2);
     c.fill();
     // Faint trail so fast balls are easy to follow.
-    c.fillStyle = "rgba(230, 255, 80, 0.18)";
-    for (const t of this.trail) {
+    c.fillStyle = look === "fire" ? "rgba(255, 120, 30, 0.45)" : "rgba(230, 255, 80, 0.18)";
+    for (const t of look === "ghost" ? [] : this.trail) {
       const q = this.proj(t.x, t.y, t.z);
       c.beginPath();
       c.arc(q.x, q.y, Math.max(1.5, 0.07 * q.s), 0, Math.PI * 2);
       c.fill();
     }
     const p = this.proj(b.p.x, b.p.y, b.p.z);
-    c.fillStyle = "#e6ff50";
-    c.strokeStyle = "#8a9a20";
+    c.fillStyle = look === "fire" ? "#ff6a1a" : "#e6ff50";
+    c.strokeStyle = look === "fire" ? "#ffd43b" : "#8a9a20";
     c.lineWidth = 1;
     c.beginPath();
     c.arc(p.x, p.y, Math.max(3, 0.11 * p.s), 0, Math.PI * 2);
     c.fill();
     c.stroke();
+    c.globalAlpha = 1;
   }
 
   private drawPlayer(w: Who) {
     const c = this.ctx;
     const pl = this.players[w];
+    const big = this.playerScale(w);
     const feet = this.proj(pl.x, pl.y, 0);
-    const head = this.proj(pl.x, pl.y, 1.75);
-    const s = feet.s;
-    const base = w === 0 ? "77, 171, 247" : "255, 107, 107";
+    const head = this.proj(pl.x, pl.y, 1.75 * big);
+    const s = feet.s * big;
+    const base = this.has(w, "frozen") ? "165, 216, 255" : w === 0 ? "77, 171, 247" : "255, 107, 107";
     const color = `rgba(${base}, ${w === this.view ? 0.55 : 1})`;
     c.fillStyle = "rgba(0,0,0,0.3)";
     c.beginPath();
@@ -1026,7 +1283,25 @@ export class Tennis {
     c.textAlign = "center";
     c.font = "15px system-ui, sans-serif";
     c.fillStyle = "rgba(255,255,255,0.8)";
-    c.fillText(`${this.twoPlayer ? "2 παίκτες" : CONFIG.ai[this.difficulty].label} · ${sc.bestOf === 1 ? "1 σετ" : "3 σετ"}`, 164, 100);
+    c.fillText(`${this.twoPlayer ? "2 παίκτες" : CONFIG.ai[this.difficulty].label} · ${sc.bestOf === 1 ? "1 σετ" : "3 σετ"}${this.powersOn ? " · ⚡" : ""}`, 164, 100);
+
+    // Active super powers, one row per player.
+    const act = this.powers.filter((p) => p.until > this.now);
+    if (act.length) {
+      c.textAlign = "left";
+      c.font = "bold 17px system-ui, sans-serif";
+      ([0, 1] as Who[]).forEach((w, i) => {
+        const mine = act.filter((p) => p.who === w);
+        if (!mine.length) return;
+        const text = `${this.names[w]}: ${mine.map((p) => `${POWERS[p.kind].emoji} ${Math.ceil(p.until - this.now)}`).join("  ")}`;
+        const y = 128 + i * 30;
+        const tw = c.measureText(text).width + 20;
+        c.fillStyle = "rgba(120, 40, 140, 0.7)";
+        c.fillRect(14, y - 13, tw, 26);
+        c.fillStyle = "#fff";
+        c.fillText(text, 24, y + 1);
+      });
+    }
 
     // Hints
     c.font = "18px system-ui, sans-serif";

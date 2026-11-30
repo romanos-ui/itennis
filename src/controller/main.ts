@@ -305,6 +305,7 @@ startBtn.addEventListener("click", async () => {
   startBtn.hidden = true;
   calBtn.hidden = false;
   $("toss").hidden = false;
+  $("pad-wrap").hidden = false;
   live.hidden = false;
   hint.textContent = "Κράτα το κινητό σαν ρακέτα, σε ουδέτερη θέση, και πάτα «Calibrate».";
 
@@ -343,3 +344,56 @@ setInterval(() => {
     ? "⬆ Έτοιμο για σερβίς / καρφί: χτύπα προς τα κάτω!"
     : `θέση: ${names[detector.zone]}`;
 }, 100);
+
+
+// ---------- Running: thumb strip ----------
+// Drag left/right from where the thumb first touched; let go = stand still.
+const pad = $("pad");
+const knob = $("knob");
+let flip = localStorage.getItem("itennis-pad-flip") === "1";
+let moveX = 0;
+let sentX = 0;
+let sentAt = 0;
+let padStart = 0;
+const PAD_RANGE = 70; // px of drag for full speed
+function setMove(x: number) {
+  moveX = Math.max(-1, Math.min(1, x));
+  if (Math.abs(moveX) < 0.12) moveX = 0;
+  knob.style.transform = `translateX(${moveX * (pad.clientWidth / 2 - 40)}px)`;
+  pushMove();
+}
+function pushMove(force = false) {
+  const now = performance.now();
+  const x = Math.round((flip ? -moveX : moveX) * 100) / 100;
+  if (!force) {
+    if (x === sentX && (x === 0 || now - sentAt < 250)) return;
+    if (x !== sentX && now - sentAt < 33) return; // at most ~30 a second; the timer sends the rest
+  }
+  send({ type: "move", x });
+  sentX = x;
+  sentAt = now;
+}
+// Keep a held direction alive (the screen stops you if it hears nothing for a second).
+setInterval(() => pushMove(), 40);
+pad.addEventListener("pointerdown", (e) => {
+  pad.setPointerCapture(e.pointerId);
+  pad.classList.add("active");
+  padStart = e.clientX;
+});
+pad.addEventListener("pointermove", (e) => {
+  if (!pad.classList.contains("active")) return;
+  setMove((e.clientX - padStart) / PAD_RANGE);
+});
+const padUp = () => {
+  pad.classList.remove("active");
+  setMove(0);
+  pushMove(true);
+};
+pad.addEventListener("pointerup", padUp);
+pad.addEventListener("pointercancel", padUp);
+$("pad-flip").addEventListener("click", () => {
+  flip = !flip;
+  localStorage.setItem("itennis-pad-flip", flip ? "1" : "0");
+  navigator.vibrate?.(20);
+  log(flip ? "αντίχειρας: αντίστροφα" : "αντίχειρας: κανονικά");
+});

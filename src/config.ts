@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "4.0";
+export const VERSION = "4.1";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -111,6 +111,34 @@ export const CONFIG = {
     serveFaultErr: 0.3,
     /** How fast your player runs to the ball by itself. */
     runSpeed: 9,
+    /** How far sideways (m) from your body you can still reach the ball (when you move yourself). */
+    reach: 1.6,
+  },
+  /**
+   * Moving your player with the thumb strip on the phone (or the arrow keys).
+   * pull = how much of the "run to the ball by itself" help is kept (1 = all, 0 = none);
+   * magnetM = closer than this to the right spot, the help pulls you in fully.
+   */
+  move: {
+    speed: 8,
+    auto: { label: "Αυτόματη", pull: 1, magnetM: 99 },
+    half: { label: "Μισή-μισή", pull: 0.5, magnetM: 1.2 },
+    manual: { label: "Μόνο εσύ", pull: 0, magnetM: 0.5 },
+  },
+  /** "Σούπερ δυνάμεις" mode. Times in seconds, distances in metres. */
+  powers: {
+    firstAfter: 5,
+    everyMin: 6,
+    everyMax: 11,
+    orbLife: 8,
+    duration: 8,
+    freeze: 3,
+    /** Your player gets the power by running within this of it... */
+    pickup: 1.1,
+    /** ...or by bouncing your shot this close to it. */
+    bouncePickup: 1.5,
+    fireSpeed: 1.35,
+    slowMotion: 0.55,
   },
   /** The computer opponent per difficulty. */
   ai: {

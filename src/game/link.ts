@@ -25,6 +25,8 @@ export class PhoneLink {
     private handlers: {
       onSwing: (ev: SwingMsg, gameT: number) => void;
       onToss: (gameT: number) => void;
+      /** Thumb strip on the phone: -1 … 1. */
+      onMove?: (x: number) => void;
       onStatus: (text: string, ok: boolean) => void;
       /** A friend's game screen (online match) rather than a phone connected. */
       onScreen?: () => void;
@@ -104,6 +106,9 @@ export class PhoneLink {
         break;
       case "toss":
         this.handlers.onToss(this.toGameTime(msg.t));
+        break;
+      case "move":
+        this.handlers.onMove?.(msg.x);
         break;
       case "raw":
         if (!this.connected) this.setConnected("Παίκτης 2 συνδέθηκε ✓");

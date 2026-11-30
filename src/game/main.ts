@@ -202,6 +202,10 @@ function onMessage(msg: ControllerToGame) {
     case "swing":
       onSwing(msg, false);
       break;
+    case "move":
+      if (isRemote) hostLink?.send(msg);
+      else tennis.setMove(0, msg.x);
+      break;
     case "toss": {
       if (isRemote) hostLink?.send({ type: "toss", t: toGameTime(msg.t) - hostDelay() });
       else tennis.toss(0, toGameTime(msg.t) / 1000);
@@ -406,6 +410,27 @@ window.addEventListener("keydown", (e) => {
   }, true);
 });
 
+// Running with the arrow keys (← →), for playing without the thumb strip.
+const arrows = { left: false, right: false };
+function arrowMove(e: KeyboardEvent, down: boolean) {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault();
+  if (e.repeat) return;
+  arrows[e.key === "ArrowLeft" ? "left" : "right"] = down;
+  const x = (arrows.right ? 1 : 0) - (arrows.left ? 1 : 0);
+  if (isRemote) hostLink?.send({ type: "move", x });
+  else tennis.setMove(0, x);
+}
+window.addEventListener("keydown", (e) => arrowMove(e, true));
+window.addEventListener("keyup", (e) => arrowMove(e, false));
+// Held arrow: repeat so the screen doesn't think the key was let go.
+setInterval(() => {
+  const x = (arrows.right ? 1 : 0) - (arrows.left ? 1 : 0);
+  if (!x) return;
+  if (isRemote) hostLink?.send({ type: "move", x });
+  else tennis.setMove(0, x);
+}, 250);
+
 // ---------- The match ----------
 const tennis = new Tennis($<HTMLCanvasElement>("court"), {
   onHit: (who, power) => {
@@ -417,7 +442,18 @@ const tennis = new Tennis($<HTMLCanvasElement>("court"), {
 let mode: "cpu" | "2p" = "cpu";
 let difficulty: "easy" | "medium" | "hard" = "medium";
 let sets: 1 | 3 = 1;
+let assist = (localStorage.getItem("itennis-assist") as "auto" | "half" | "manual" | null) ?? "half";
+let powers = localStorage.getItem("itennis-powers") === "1";
+const preselect = (id: string, v: string) =>
+  $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.v === v));
+preselect("opt-assist", assist);
+preselect("opt-powers", powers ? "1" : "0");
 for (const [id, set] of [
+  ["opt-assist", (v: string) => localStorage.setItem("itennis-assist", (assist = v as typeof assist))],
+  ["opt-powers", (v: string) => {
+    powers = v === "1";
+    localStorage.setItem("itennis-powers", v);
+  }],
   ["opt-diff", (v: string) => (difficulty = v as typeof difficulty)],
   ["opt-sets", (v: string) => (sets = Number(v) as 1 | 3)],
   ["opt-mode", (v: string) => {
@@ -436,6 +472,8 @@ for (const [id, set] of [
 (window as unknown as { tennis: Tennis }).tennis = tennis; // for debugging in the console
 function startMatch() {
   $("menu").classList.add("hidden");
+  tennis.assist = assist;
+  tennis.powersOn = powers;
   tennis.start(difficulty, sets, mode === "2p");
 }
 
@@ -468,6 +506,7 @@ if (!isRemote) {
       if (!tennis.inMenu) tennis.swing(1, ev.side, ev.power, gameT / 1000, { vert: ev.verticalAngle, rate: ev.peakRate, lagMs: Math.round(performance.now() - gameT), remote: p2?.isScreen });
     },
     onToss: (gameT) => tennis.toss(1, gameT / 1000),
+    onMove: (x) => tennis.setMove(1, x),
     onStatus: (text, ok) => {
       const el = $("p2-status");
       el.textContent = text;
@@ -590,6 +629,8 @@ function showStats() {
     cell("Αργά", s.late),
     cell("Μέσο timing", `${s.avgErrMs > 0 ? "+" : ""}${s.avgErrMs} ms ${s.avgErrMs < -30 ? "(νωρίς)" : s.avgErrMs > 30 ? "(αργά)" : ""}`),
     cell("Δεν χτύπησες", s.noSwing),
+    cell("Μακριά (δεν έφτασες)", s.tooFar),
+    ...(s.powers ? [cell("Σούπερ δυνάμεις", s.powers)] : []),
     cell("Forehand", s.forehand),
     cell("Backhand", s.backhand),
     cell("Καρφιά", s.smash),

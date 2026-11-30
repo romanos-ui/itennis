@@ -17,10 +17,14 @@ const SERVICE = 6.4;
 export interface View3D {
   ball: { x: number; y: number; z: number; visible: boolean };
   trail: { x: number; y: number; z: number }[];
-  players: { x: number; y: number; swingAge: number; swingSide: "forehand" | "backhand" | "overhead" }[];
+  players: { x: number; y: number; swingAge: number; swingSide: "forehand" | "backhand" | "overhead"; scale?: number; frozen?: boolean }[];
   /** Whose side the camera is on. */
   view: 0 | 1;
   now: number;
+  /** Super powers: a fire ball, or a "ghost" ball that is hidden right now. */
+  look?: "normal" | "fire" | "ghost";
+  /** A power-up floating over the court (its emoji is drawn on the 2D overlay). */
+  orb?: { x: number; y: number; z: number } | null;
 }
 
 const toThree = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
@@ -30,6 +34,9 @@ export class Court3D {
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
   private ball: THREE.Mesh;
+  private ballMat!: THREE.MeshStandardMaterial;
+  private trailMat!: THREE.MeshBasicMaterial;
+  private orb!: THREE.Mesh;
   private trail: THREE.Mesh[] = [];
   private players: PlayerModel[];
   private camX = 0;
@@ -82,13 +89,18 @@ export class Court3D {
     this.buildNet();
 
     // Ball
-    this.ball = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11, 24, 16),
-      new THREE.MeshStandardMaterial({ color: 0xd8f53c, emissive: 0x3a4a00, roughness: 0.6 }),
-    );
+    this.ballMat = new THREE.MeshStandardMaterial({ color: 0xd8f53c, emissive: 0x3a4a00, roughness: 0.6, transparent: true });
+    this.ball = new THREE.Mesh(new THREE.SphereGeometry(0.11, 24, 16), this.ballMat);
     this.ball.castShadow = true;
     s.add(this.ball);
     const trailMat = new THREE.MeshBasicMaterial({ color: 0xe6ff50, transparent: true, opacity: 0.25, depthWrite: false });
+    this.trailMat = trailMat;
+    this.orb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.42, 24, 16),
+      new THREE.MeshBasicMaterial({ color: 0xd98cf0, transparent: true, opacity: 0.45, depthWrite: false }),
+    );
+    this.orb.visible = false;
+    s.add(this.orb);
     for (let i = 0; i < 12; i++) {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), trailMat);
       this.trail.push(m);
@@ -137,11 +149,23 @@ export class Court3D {
     this.ball.visible = v.ball.visible;
     this.ball.position.copy(toThree(v.ball.x, v.ball.y, v.ball.z));
     this.ball.rotation.x += 0.3;
+    const look = v.look ?? "normal";
+    this.ballMat.color.setHex(look === "fire" ? 0xff5a1a : 0xd8f53c);
+    this.ballMat.emissive.setHex(look === "fire" ? 0xff2200 : 0x3a4a00);
+    this.ballMat.opacity = look === "ghost" ? 0.06 : 1;
+    this.ball.castShadow = look !== "ghost";
+    this.trailMat.color.setHex(look === "fire" ? 0xff7a1e : 0xe6ff50);
+    this.trailMat.opacity = look === "fire" ? 0.5 : 0.25;
     this.trail.forEach((m, i) => {
       const t = v.trail[v.trail.length - 1 - (this.trail.length - i)];
-      m.visible = v.ball.visible && !!t;
+      m.visible = v.ball.visible && !!t && look !== "ghost";
       if (t) m.position.copy(toThree(t.x, t.y, t.z));
     });
+    this.orb.visible = !!v.orb;
+    if (v.orb) {
+      this.orb.position.copy(toThree(v.orb.x, v.orb.y, v.orb.z));
+      this.orb.scale.setScalar(1 + 0.08 * Math.sin(v.now * 6));
+    }
 
     v.players.forEach((p, i) => this.players[i].update(p, i === 0 ? 0 : Math.PI));
 
@@ -155,6 +179,16 @@ export class Court3D {
     this.camera.lookAt(toThree(this.camX * 0.3, NET_Y + side * 3.5, 0));
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Where a game point shows up on the canvas (pixels), with a size factor like the 2D view's. */
+  project(x: number, y: number, z: number) {
+    const p = toThree(x, y, z);
+    const dist = p.distanceTo(this.camera.position);
+    p.project(this.camera);
+    if (p.z > 1) return null;
+    const f = this.baseH / 2 / Math.tan(((this.camera.fov / 2) * Math.PI) / 180);
+    return { x: ((p.x + 1) / 2) * this.baseW, y: ((1 - p.y) / 2) * this.baseH, s: f / dist };
   }
 
   // ------------------------------------------------------------ building the world
@@ -333,9 +367,20 @@ class PlayerModel {
   }
 
   /** facing: 0 = looks towards the far side (Player 1), π = towards Player 1 (Player 2). */
-  update(p: { x: number; y: number; swingAge: number; swingSide: string }, facing: number) {
+  private frozen = false;
+
+  update(p: { x: number; y: number; swingAge: number; swingSide: string; scale?: number; frozen?: boolean }, facing: number) {
     this.group.position.copy(toThree(p.x, p.y, 0));
     this.group.rotation.y = facing;
+    this.group.scale.setScalar(p.scale ?? 1);
+    if (!!p.frozen !== this.frozen) {
+      // Frozen: everything turns icy blue.
+      this.frozen = !!p.frozen;
+      this.group.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (m?.emissive) m.emissive.setHex(this.frozen ? 0x3a7bd5 : 0x000000);
+      });
+    }
     const t = p.swingAge;
     const k = Math.min(1, Math.max(0, t / 0.3));
     const ease = 1 - (1 - k) ** 3;

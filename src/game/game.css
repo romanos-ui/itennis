@@ -71,3 +71,5 @@ td { min-width: 90px; }
 #court3d { width: 100%; aspect-ratio: 1100 / 640; border-radius: 10px; display: block; }
 .court-wrap.is3d #court { position: absolute; inset: 0; height: 100%; background: transparent; pointer-events: none; }
 .court-wrap:not(.is3d) #court3d { display: none; }
+
+.opt-label { align-self: center; font-size: 15px; opacity: 0.8; margin-right: 4px; }

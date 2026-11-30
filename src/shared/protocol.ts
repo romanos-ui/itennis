@@ -79,7 +79,13 @@ export interface TossMsg {
   t: number;
 }
 
-export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg | TossMsg;
+/** Thumb strip on the phone: run left/right. x from -1 (full left) to 1 (full right), 0 = stand. */
+export interface MoveMsg {
+  type: "move";
+  x: number;
+}
+
+export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg | TossMsg | MoveMsg;
 export type GameToController =
   | PingMsg
   | { type: "welcome"; room: string }
