@@ -45,6 +45,8 @@ export interface SwingMsg {
   /** Peak |rotationRate| (deg/s), for tuning. */
   peakRate: number;
   durationMs: number;
+  /** Lowest the racket pointed (deg below the horizon is negative) just before the peak. */
+  lowestElev?: number;
 }
 
 

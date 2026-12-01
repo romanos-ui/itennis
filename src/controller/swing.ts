@@ -187,11 +187,12 @@ export class SwingDetector {
 
     // Where was the racket in the moments before the peak (the backswing)?
     const from = p.t - z.lookbackMs;
-    let mostRight = 0, mostLeft = 0, wasHigh = false;
+    let mostRight = 0, mostLeft = 0, wasHigh = false, lowest = 90;
     for (const h of this.history) {
       if (h.t < from || h.t > p.t) continue;
       mostRight = Math.max(mostRight, h.right);
       mostLeft = Math.min(mostLeft, h.right);
+      lowest = Math.min(lowest, h.elev);
       if ((h.elev > z.highElevDeg && Math.abs(h.right) < z.centerHalfWidthDeg) || h.elev > z.straightUpDeg) wasHigh = true;
     }
     if (p.t - this.lastRaised < CONFIG.overhead.raisedWindowMs) wasHigh = true;
@@ -218,7 +219,7 @@ export class SwingDetector {
         // From the centre: go by the spin direction, but only for a clear sideways swing.
         if (Math.abs(a.spinUp) < 0.3 * peakMag) {
           // A scoop from low to high straight in front: a lob (the game sees the vertical angle).
-          if (a.verticalAngle < CONFIG.hit.lobAngle) return null;
+          if (a.verticalAngle < CONFIG.hit.lobAngle || lowest > CONFIG.hit.lobLowElev) return null;
           side = a.spinUp * fh < 0 ? "backhand" : "forehand";
         } else side = Math.sign(a.spinUp) === fh ? "forehand" : "backhand";
       }
@@ -234,6 +235,7 @@ export class SwingDetector {
       peakTimestamp: p.t,
       peakRate: Math.round(peakMag),
       durationMs: Math.round(duration),
+      lowestElev: Math.round(lowest),
     };
   }
 }

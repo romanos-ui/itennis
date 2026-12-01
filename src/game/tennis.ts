@@ -40,6 +40,10 @@ interface Expect {
   /** A high ball: an overhead swing here is a smash. */
   high: boolean;
   done: boolean;
+  /** Giant: hit before the bounce, near the net. */
+  volley?: boolean;
+  /** The ball is a ghost ball (hidden on its way to this player). */
+  ghost?: boolean;
 }
 
 interface Player {
@@ -72,13 +76,13 @@ export type PowerKind = "fire" | "slow" | "magnet" | "perfect" | "freeze" | "gho
 type ActiveKind = Exclude<PowerKind, "freeze"> | "frozen";
 
 export const POWERS: Record<PowerKind | "frozen", { emoji: string; name: string; desc: string }> = {
-  fire: { emoji: "🔥", name: "Φωτιά", desc: "τα χτυπήματά σου πάνε πιο δυνατά" },
+  fire: { emoji: "🔥", name: "Φωτιά", desc: "τα χτυπήματά σου φεύγουν σαν κανόνι" },
   slow: { emoji: "🐢", name: "Αργή κίνηση", desc: "η μπάλα έρχεται αργά σε σένα" },
   magnet: { emoji: "🧲", name: "Μαγνήτης", desc: "τρέχεις μόνος σου στη μπάλα" },
   perfect: { emoji: "🎯", name: "Σημάδι", desc: "κάθε χτύπημα στην ώρα του βγαίνει τέλειο" },
   freeze: { emoji: "🧊", name: "Πάγωμα", desc: "ο αντίπαλος δεν κουνιέται" },
-  ghost: { emoji: "👻", name: "Αόρατη μπάλα", desc: "η μπάλα σου χάνεται πάνω από το φιλέ" },
-  giant: { emoji: "🦍", name: "Γίγαντας", desc: "φτάνεις πολύ πιο μακριά" },
+  ghost: { emoji: "👻", name: "Αόρατη μπάλα", desc: "η μπάλα σου χάνεται, ο αντίπαλος μπορεί να τη χάσει" },
+  giant: { emoji: "🦍", name: "Γίγαντας", desc: "φτάνεις πιο μακριά και παίζεις βολέ στο φιλέ" },
   frozen: { emoji: "🧊", name: "Παγωμένος", desc: "" },
 };
 const POWER_KINDS = Object.keys(POWERS).filter((k) => k !== "frozen") as PowerKind[];
@@ -298,9 +302,13 @@ export class Tennis {
       }
     }
     e.done = true;
+    if (e.ghost && Math.random() < CONFIG.powers.ghostMiss) {
+      result("ghost miss", { errMs: Math.round(err * 1000) });
+      return this.popup("👻 Δεν την είδες!", this.who(who, "η αόρατη μπάλα σε ξεγέλασε"), "#e599f7");
+    }
     const smash = side === "overhead" && e.high;
     const lob = !smash && side !== "overhead" && info.lob === true;
-    result("hit", { errMs: Math.round(err * 1000), quality: this.quality(err).label, smash, lob, highBall: e.high });
+    result("hit", { errMs: Math.round(err * 1000), quality: this.quality(err).label, smash, lob, volley: !!e.volley, highBall: e.high });
     this.playerShot(who, side, power, err, smash, lob);
   }
 
@@ -484,7 +492,7 @@ export class Tennis {
       for (const w of [0, 1] as Who[]) {
         if (w !== this.lastHitter) continue;
         this.players[w].tx *= 0.98;
-        this.players[w].ty = HOME_Y[w];
+        this.players[w].ty = this.homeY(w);
       }
     }
 
@@ -803,7 +811,7 @@ export class Tennis {
     this.launch(this.ball.p, { x: tx, y: ty }, speed, clear);
     this.afterHit(who, power);
     this.opts.onHit?.(who, power);
-    const name = smash ? (miss ? `Καρφί… ${miss}` : "Καρφί!") : lob ? "Lob ⤴" : side === "forehand" ? "Forehand" : side === "backhand" ? "Backhand" : "Από ψηλά";
+    const name = smash ? (miss ? `Καρφί… ${miss}` : "Καρφί!") : e.volley ? "Βολέ 🦍" : lob ? "Lob ⤴" : side === "forehand" ? "Forehand" : side === "backhand" ? "Backhand" : "Από ψηλά";
     this.popup(q.label, this.who(who, `${name} · ${Math.round(power * 100)}%${q.sub ? " · " + q.sub : ""}`), q.color);
     if (q.label === "Τέλειο!") this.fx("perfect");
   }
@@ -815,7 +823,7 @@ export class Tennis {
     pl.swingAt = this.now;
     pl.swingSide = e.high ? "overhead" : e.at.x > pl.x ? "forehand" : "backhand";
     // Couldn't see your ghost ball: more mistakes. Has "perfect": none.
-    const errorRate = this.has(1, "perfect") ? 0 : ai.errorRate + (this.look === "ghost" ? 0.35 : 0);
+    const errorRate = this.has(1, "perfect") ? 0 : ai.errorRate + (e.ghost ? CONFIG.powers.ghostMiss : 0);
     const err = Math.random() < errorRate;
     let tx = (Math.random() * 2 - 1) * (HALF_W - 0.8);
     let ty = 1.2 + Math.random() * 4.5;
@@ -879,6 +887,11 @@ export class Tennis {
     let apex = 0;
     let rising = false;
     const dt = 1 / 240;
+    const ghost = this.look === "ghost";
+    // Giant: meet the ball in the air as it comes over the net (not on a serve).
+    const P = CONFIG.powers;
+    const volleyY = this.has(who, "giant") && !this.serveFlight ? (who === 0 ? NET_Y - P.giantVolleyAt : NET_Y + P.giantVolleyAt) : null;
+    const runSpeed = this.human[who] ? CONFIG.hit.runSpeed : CONFIG.ai[this.difficulty].runSpeed;
     for (let i = 0; i < 240 * 5; i++) {
       const prevY = sim.p.y;
       sim.v.z -= G * dt;
@@ -887,6 +900,14 @@ export class Tennis {
       sim.p.z += sim.v.z * dt;
       t += dt / this.flightScale;
       if ((prevY - NET_Y) * (sim.p.y - NET_Y) < 0 && sim.p.z < NET_H) return (this.expect = null);
+      if (volleyY != null && !bounced && (prevY - volleyY) * (sim.p.y - volleyY) <= 0 && sim.p.z > 0.3 && sim.p.z < 3.2) {
+        const canReach = Math.abs(this.players[who].y - volleyY) <= runSpeed * (t - this.now) + 1.5;
+        if (canReach && Math.abs(sim.p.x) < HALF_W_DOUBLES + 1) {
+          this.expect = { who, t, at: { ...sim.p }, high: false, done: false, volley: true, ghost };
+          if (who === 1 && !this.human[1]) this.aiReactAt = this.now + CONFIG.ai[this.difficulty].reaction * 0.5;
+          return;
+        }
+      }
       if (sim.p.z < 0 && sim.v.z < 0) {
         if (bounced) break;
         sim.p.z = 0;
@@ -910,7 +931,7 @@ export class Tennis {
       const contactZ = high ? CONFIG.hit.smashHeight : 0.95;
       const behind = who === 0 ? sim.p.y < HOME_Y[0] - 2 : sim.p.y > HOME_Y[1] + 2;
       if ((!rising && sim.p.z <= contactZ) || behind) {
-        this.expect = { who, t, at: { ...sim.p }, high, done: false };
+        this.expect = { who, t, at: { ...sim.p }, high, done: false, ghost };
         if (who === 1 && !this.human[1]) this.aiReactAt = this.now + CONFIG.ai[this.difficulty].reaction;
         return;
       }
@@ -1139,6 +1160,12 @@ export class Tennis {
     if (!ballFar) this.drawBall(look);
     this.drawPlayer(near);
     this.drawHud();
+  }
+
+  /** Where a player waits between shots: a giant stands near the net to volley. */
+  private homeY(w: Who) {
+    if (!this.has(w, "giant")) return HOME_Y[w];
+    return w === 0 ? NET_Y - CONFIG.powers.giantVolleyAt - 0.5 : NET_Y + CONFIG.powers.giantVolleyAt + 0.5;
   }
 
   private orbZ() {

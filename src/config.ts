@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "4.2";
+export const VERSION = "4.3";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -116,8 +116,10 @@ export const CONFIG = {
     /** Chance that a smash goes into the net / out when it's only "Καλό" / worse. */
     smashRiskGood: 0.3,
     smashRiskBad: 0.6,
-    /** A swing from low to high steeper than this (deg) is a lob. */
-    lobAngle: 45,
+    /** A lob: swing from low to high steeper than this (deg)... */
+    lobAngle: 55,
+    /** ...that started with the racket pointing at least this far down (deg). */
+    lobLowElev: -25,
     lobSpeed: 9,
     /** Lob flies at least this high over the net (m). */
     lobClear: 5,
@@ -145,8 +147,12 @@ export const CONFIG = {
     pickup: 1.1,
     /** ...or by bouncing your shot this close to it. */
     bouncePickup: 1.5,
-    fireSpeed: 1.35,
+    fireSpeed: 1.75,
     slowMotion: 0.55,
+    /** Chance that the player facing your ghost ball misses it. */
+    ghostMiss: 0.4,
+    /** Giant: stands closer to the net and volleys the ball as it comes over (m from the net). */
+    giantVolleyAt: 4,
   },
   /** The computer opponent per difficulty. */
   ai: {

@@ -311,6 +311,8 @@ function renderGraph() {
 }
 
 // ---------- Swings + racket ----------
+/** A lob = steep low-to-high swing that started with the racket pointing down. */
+const isLob = (ev: SwingMsg) => ev.verticalAngle >= CONFIG.hit.lobAngle && (ev.lowestElev == null || ev.lowestElev <= CONFIG.hit.lobLowElev);
 let calibration: Angles = { alpha: 0, beta: 0, gamma: 0 };
 const swingMarks: { t: number; label: string }[] = [];
 let flashUntil = 0;
@@ -323,7 +325,7 @@ function onSwing(ev: SwingMsg, local: boolean) {
   if (isRemote) hostLink?.send({ ...ev, peakTimestamp: t - hostDelay() });
   else if (!$("menu").classList.contains("hidden")) startMatch();
   else {
-    const lob = ev.verticalAngle >= CONFIG.hit.lobAngle;
+    const lob = isLob(ev);
     tennis.swing(0, ev.side, ev.power, t / 1000, local ? { keyboard: true, lob } : { vert: ev.verticalAngle, rate: ev.peakRate, ms: ev.durationMs, lagMs: Math.round(performance.now() - t), lob });
   }
   const pct = Math.round(ev.power * 100);
@@ -506,7 +508,7 @@ if (!isRemote) {
   });
   p2 = new PhoneLink(room2, {
     onSwing: (ev, gameT) => {
-      if (!tennis.inMenu) tennis.swing(1, ev.side, ev.power, gameT / 1000, { vert: ev.verticalAngle, rate: ev.peakRate, lagMs: Math.round(performance.now() - gameT), remote: p2?.isScreen, lob: ev.verticalAngle >= CONFIG.hit.lobAngle });
+      if (!tennis.inMenu) tennis.swing(1, ev.side, ev.power, gameT / 1000, { vert: ev.verticalAngle, rate: ev.peakRate, lagMs: Math.round(performance.now() - gameT), remote: p2?.isScreen, lob: isLob(ev) });
     },
     onToss: (gameT) => tennis.toss(1, gameT / 1000),
     onMove: (x, y) => tennis.setMove(1, x, y),
