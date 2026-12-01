@@ -204,7 +204,7 @@ function onMessage(msg: ControllerToGame) {
       break;
     case "move":
       if (isRemote) hostLink?.send(msg);
-      else tennis.setMove(0, msg.x);
+      else tennis.setMove(0, msg.x, msg.y ?? 0);
       break;
     case "toss": {
       if (isRemote) hostLink?.send({ type: "toss", t: toGameTime(msg.t) - hostDelay() });
@@ -322,7 +322,10 @@ function onSwing(ev: SwingMsg, local: boolean) {
   const t = local ? ev.peakTimestamp : toGameTime(ev.peakTimestamp);
   if (isRemote) hostLink?.send({ ...ev, peakTimestamp: t - hostDelay() });
   else if (!$("menu").classList.contains("hidden")) startMatch();
-  else tennis.swing(0, ev.side, ev.power, t / 1000, local ? { keyboard: true } : { vert: ev.verticalAngle, rate: ev.peakRate, ms: ev.durationMs, lagMs: Math.round(performance.now() - t) });
+  else {
+    const lob = ev.verticalAngle >= CONFIG.hit.lobAngle;
+    tennis.swing(0, ev.side, ev.power, t / 1000, local ? { keyboard: true, lob } : { vert: ev.verticalAngle, rate: ev.peakRate, ms: ev.durationMs, lagMs: Math.round(performance.now() - t), lob });
+  }
   const pct = Math.round(ev.power * 100);
   // In step 3 an overhead becomes a serve or a smash depending on the game situation.
   const name = ev.side === "forehand" ? "Forehand" : ev.side === "backhand" ? "Backhand" : "Σερβίς / Καρφί";
@@ -397,16 +400,16 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   // Player 2 on the same keyboard: J / K / L, Enter = toss.
-  if (!isRemote && "jkl".includes(k) && k.length === 1) {
-    tennis.swing(1, k === "j" ? "forehand" : k === "k" ? "backhand" : "overhead", e.shiftKey ? 1 : 0.7, performance.now() / 1000, { keyboard: true });
+  if (!isRemote && "jkli".includes(k) && k.length === 1) {
+    tennis.swing(1, k === "j" || k === "i" ? "forehand" : k === "k" ? "backhand" : "overhead", e.shiftKey ? 1 : 0.7, performance.now() / 1000, { keyboard: true, lob: k === "i" });
     return;
   }
   if (!isRemote && e.key === "Enter") return tennis.toss(1, performance.now() / 1000);
-  if (!"fbs".includes(k) || k.length !== 1) return;
+  if (!"fbsu".includes(k) || k.length !== 1) return;
   const now = performance.now();
   onSwing({
-    type: "swing", power: e.shiftKey ? 1 : 0.7, side: k === "f" ? "forehand" : k === "b" ? "backhand" : "overhead",
-    faceAngle: 0, verticalAngle: k === "s" ? -60 : 0, peakTimestamp: now, peakRate: 0, durationMs: 0,
+    type: "swing", power: e.shiftKey ? 1 : 0.7, side: k === "f" || k === "u" ? "forehand" : k === "b" ? "backhand" : "overhead",
+    faceAngle: 0, verticalAngle: k === "s" ? -60 : k === "u" ? 60 : 0, peakTimestamp: now, peakRate: 0, durationMs: 0,
   }, true);
 });
 
@@ -503,10 +506,10 @@ if (!isRemote) {
   });
   p2 = new PhoneLink(room2, {
     onSwing: (ev, gameT) => {
-      if (!tennis.inMenu) tennis.swing(1, ev.side, ev.power, gameT / 1000, { vert: ev.verticalAngle, rate: ev.peakRate, lagMs: Math.round(performance.now() - gameT), remote: p2?.isScreen });
+      if (!tennis.inMenu) tennis.swing(1, ev.side, ev.power, gameT / 1000, { vert: ev.verticalAngle, rate: ev.peakRate, lagMs: Math.round(performance.now() - gameT), remote: p2?.isScreen, lob: ev.verticalAngle >= CONFIG.hit.lobAngle });
     },
     onToss: (gameT) => tennis.toss(1, gameT / 1000),
-    onMove: (x) => tennis.setMove(1, x),
+    onMove: (x, y) => tennis.setMove(1, x, y),
     onStatus: (text, ok) => {
       const el = $("p2-status");
       el.textContent = text;
@@ -670,3 +673,21 @@ function shortUa(ua: string): string {
   if (m) return `· Android ${m[1]}`;
   return "";
 }
+
+// ---------- Full screen ----------
+const stage = $("stage");
+function toggleFullscreen() {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else void stage.requestFullscreen?.().catch((e) => log(`πλήρης οθόνη: ${e}`));
+}
+$("fullscreen").addEventListener("click", toggleFullscreen);
+$("fs-exit").addEventListener("click", toggleFullscreen);
+stage.addEventListener("dblclick", (e) => {
+  if (!(e.target as HTMLElement).closest("button")) toggleFullscreen();
+});
+document.addEventListener("fullscreenchange", () => {
+  const on = !!document.fullscreenElement;
+  $("fullscreen").textContent = on ? "⛶ Έξοδος από πλήρη οθόνη" : "⛶ Πλήρης οθόνη";
+  // Sharper 3D on a big screen.
+  if (court3d) court3d.setSharpness(on ? Math.min(2.5, (screen.width * (window.devicePixelRatio || 1)) / 1100) : Math.min(2, window.devicePixelRatio || 1));
+});

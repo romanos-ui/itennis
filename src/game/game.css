@@ -73,3 +73,13 @@ td { min-width: 90px; }
 .court-wrap:not(.is3d) #court3d { display: none; }
 
 .opt-label { align-self: center; font-size: 15px; opacity: 0.8; margin-right: 4px; }
+
+/* Full screen: the court fills the screen, keeping its shape (black bars if needed). */
+.stage:fullscreen { display: flex; align-items: center; justify-content: center; background: #000; }
+.stage:fullscreen .court-wrap { width: min(100vw, calc(100vh * 1100 / 640)); max-width: none; }
+.stage:fullscreen #court, .stage:fullscreen #court3d { border-radius: 0; }
+.stage:fullscreen .menu { border-radius: 0; }
+.fs-exit { display: none; }
+.stage:fullscreen .fs-exit { display: block; position: fixed; top: 12px; right: 14px; z-index: 5; font-size: 20px; width: 40px; height: 40px;
+  border-radius: 50%; border: 0; background: #0008; color: #fff; cursor: pointer; opacity: 0.5; }
+.stage:fullscreen .fs-exit:hover { opacity: 1; }

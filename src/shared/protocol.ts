@@ -83,6 +83,8 @@ export interface TossMsg {
 export interface MoveMsg {
   type: "move";
   x: number;
+  /** Small movements of the phone: forward (towards the net) / back, -1…1. */
+  y?: number;
 }
 
 export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg | TossMsg | MoveMsg;

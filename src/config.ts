@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "4.1";
+export const VERSION = "4.2";
 
 export const CONFIG = {
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
@@ -113,6 +113,14 @@ export const CONFIG = {
     runSpeed: 9,
     /** How far sideways (m) from your body you can still reach the ball (when you move yourself). */
     reach: 1.6,
+    /** Chance that a smash goes into the net / out when it's only "Καλό" / worse. */
+    smashRiskGood: 0.3,
+    smashRiskBad: 0.6,
+    /** A swing from low to high steeper than this (deg) is a lob. */
+    lobAngle: 45,
+    lobSpeed: 9,
+    /** Lob flies at least this high over the net (m). */
+    lobClear: 5,
   },
   /**
    * Moving your player with the thumb strip on the phone (or the arrow keys).

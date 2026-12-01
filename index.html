@@ -13,6 +13,8 @@
     </header>
     <main>
       <section class="card court-card">
+        <div id="stage" class="stage">
+        <button id="fs-exit" class="fs-exit" title="Έξοδος από πλήρη οθόνη">✕</button>
         <div class="court-wrap">
           <canvas id="court3d" width="1100" height="640"></canvas>
           <canvas id="court" width="1100" height="640"></canvas>
@@ -36,10 +38,11 @@
             <div id="stats" class="stats-box hidden"></div>
             <button id="play" class="play-btn">Ξεκίνα ▶</button>
             <p class="muted">ή κάνε ένα χτύπημα με το κινητό</p>
-            <p class="help">Τρέξε σύροντας τον αντίχειρα στη λωρίδα του κινητού (ή ← →). Στο «Μισό-μισό» ο παίκτης σε βοηθάει λίγο, στο «Αυτόματο» τρέχει μόνος του.<br />
+            <p class="help">Τρέξε με μικρές κινήσεις του κινητού (ένα βηματάκι δεξιά, αριστερά, μπρος, πίσω) ή με τον αντίχειρα στη λωρίδα (ή ← →).<br />
+              Στο «Μισό-μισό» ο παίκτης σε βοηθάει λίγο, στο «Αυτόματο» τρέχει μόνος του. Χτύπημα από κάτω προς τα πάνω = lob.<br />
               Χτύπα τη στιγμή που η μπάλα φτάνει δίπλα σου.<br />
               Νωρίς = η μπάλα πάει αριστερά, αργά = δεξιά (στο forehand). Ψηλή μπάλα + χτύπημα από ψηλά = καρφί.<br />
-              Χωρίς κινητό: F forehand · B backhand · S από ψηλά · Space πέτα την μπάλα · D debug</p>
+              Χωρίς κινητό: F forehand · B backhand · U lob · S από ψηλά · Space πέτα την μπάλα · διπλό κλικ: πλήρης οθόνη</p>
           </div>
           <div id="remote-wait" class="menu hidden">
             <h2>Αγώνας με φίλο</h2>
@@ -49,7 +52,9 @@
               Εσύ είσαι ο Παίκτης 2 (κόκκινος) και βλέπεις το γήπεδο από τη δική σου πλευρά.</p>
           </div>
         </div>
+        </div>
         <div class="toolbar">
+          <button id="fullscreen">⛶ Πλήρης οθόνη</button>
           <button id="copy-report">📋 Αντιγραφή αναφοράς για τον Claude</button>
           <button id="mute">🔊 Ήχος</button>
           <button id="gfx">🧊 3D</button>

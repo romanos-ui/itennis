@@ -169,6 +169,8 @@ export class Tennis {
   /** "Σούπερ δυνάμεις" mode. */
   powersOn = false;
   private moveIn: [number, number] = [0, 0];
+  /** Forward (towards the net) / back, from small movements of the phone. */
+  private moveInY: [number, number] = [0, 0];
   private moveAt: [number, number] = [-9, -9];
   private orb: Orb | null = null;
   private nextOrbAt = 0;
@@ -205,6 +207,7 @@ export class Tennis {
     this.orb = null;
     this.nextOrbAt = this.now + CONFIG.powers.firstAfter;
     this.moveIn = [0, 0];
+    this.moveInY = [0, 0];
     this.record("start", { difficulty: twoPlayer ? "2 players" : difficulty, sets, assist: this.assist, powers: this.powersOn });
     this.newPoint();
   }
@@ -215,8 +218,9 @@ export class Tennis {
   }
 
   /** Thumb strip / arrow keys: -1 = run left, 1 = right (as that player sees the court), 0 = stop. */
-  setMove(who: Who, x: number) {
+  setMove(who: Who, x: number, y = 0) {
     this.moveIn[who] = Math.max(-1, Math.min(1, x || 0));
+    this.moveInY[who] = Math.max(-1, Math.min(1, y || 0));
     this.moveAt[who] = this.now;
   }
 
@@ -285,17 +289,19 @@ export class Tennis {
     }
     if (!this.autoRun(who) || this.has(who, "giant")) {
       const reach = H.reach * (this.has(who, "giant") ? 2 : 1);
-      const dist = Math.abs(me.x - e.at.x);
+      // Sideways counts fully, depth half (you can reach forward / back a bit more).
+      const dist = Math.hypot(me.x - e.at.x, 0.5 * (me.y - me.ty));
       if (dist > reach) {
         e.done = true;
         result("too far", { distM: Math.round(dist * 10) / 10 });
-        return this.popup("Μακριά!", this.who(who, "δεν έφτασες τη μπάλα · τρέξε με τον αντίχειρα"), "#ff8787");
+        return this.popup("Μακριά!", this.who(who, "δεν έφτασες τη μπάλα · κουνήσου προς τη μπάλα"), "#ff8787");
       }
     }
     e.done = true;
     const smash = side === "overhead" && e.high;
-    result("hit", { errMs: Math.round(err * 1000), quality: this.quality(err).label, smash, highBall: e.high });
-    this.playerShot(who, side, power, err, smash);
+    const lob = !smash && side !== "overhead" && info.lob === true;
+    result("hit", { errMs: Math.round(err * 1000), quality: this.quality(err).label, smash, lob, highBall: e.high });
+    this.playerShot(who, side, power, err, smash, lob);
   }
 
   /** In a 2-player match, put the player's name in front of a message. */
@@ -490,11 +496,19 @@ export class Tennis {
   private steer(w: Who, dt: number) {
     const pl = this.players[w];
     const speed = CONFIG.move.speed;
-    const dy = pl.ty - pl.y;
-    if (Math.abs(dy) > 1e-3) pl.y += Math.sign(dy) * Math.min(Math.abs(dy), CONFIG.hit.runSpeed * dt);
-    const input = this.now - this.moveAt[w] < 1 ? this.moveIn[w] : 0;
+    const fresh = this.now - this.moveAt[w] < 1;
+    const input = fresh ? this.moveIn[w] : 0;
+    const inputY = fresh ? this.moveInY[w] : 0;
     const dir = w === 0 ? 1 : -1; // Player 2 looks at the court from the other end
     const a = CONFIG.move[this.assist];
+    // Depth: mostly automatic, but you can step forwards / back.
+    const dy = pl.ty - pl.y;
+    const pullY = Math.abs(dy) < a.magnetM ? 1 : this.assist === "manual" ? 0.25 : Math.max(a.pull, 0.6);
+    let helpY = Math.sign(dy) * Math.min(Math.abs(dy) / dt, speed) * pullY;
+    if (inputY && Math.sign(inputY * dir) !== Math.sign(dy)) helpY *= 1 - Math.abs(inputY);
+    const vy = Math.max(-speed, Math.min(speed, inputY * dir * speed + helpY));
+    const [y0, y1] = w === 0 ? [-5, NET_Y - 1.5] : [NET_Y + 1.5, L + 5];
+    pl.y = Math.max(y0, Math.min(y1, pl.y + vy * dt));
     const dx = pl.tx - pl.x;
     const pull = Math.abs(dx) < a.magnetM ? 1 : a.pull;
     let help = Math.sign(dx) * Math.min(Math.abs(dx) / dt, speed) * pull;
@@ -736,7 +750,7 @@ export class Tennis {
     return { label: err < 0 ? "Νωρίς" : "Αργά", sub: undefined, color: "#ffd43b" };
   }
 
-  private playerShot(who: Who, side: Side, power: number, err: number, smash: boolean) {
+  private playerShot(who: Who, side: Side, power: number, err: number, smash: boolean, lob = false) {
     const H = CONFIG.hit;
     const e = this.expect!;
     this.ball.p = { ...e.at };
@@ -753,11 +767,30 @@ export class Tennis {
     let speed = H.shotSpeedMin + (H.shotSpeedMax - H.shotSpeedMin) * power + (q.label === "Τέλειο!" ? 3 : 0);
     let clear: number | null = 1.15;
     if (this.has(who, "fire")) speed *= CONFIG.powers.fireSpeed;
+    let miss = "";
     if (smash) {
       speed = H.smashSpeed * (this.has(who, "fire") ? CONFIG.powers.fireSpeed : 1);
       ty = L - 4 - Math.random() * 3;
       tx = oppX > 0 ? -2.8 : 2.8;
       clear = 0.95;
+      // A smash that isn't perfectly timed can go into the net or out.
+      const risk = q.label === "Τέλειο!" ? 0 : q.label === "Καλό" ? H.smashRiskGood : H.smashRiskBad;
+      if (Math.random() < risk) {
+        if (Math.random() < 0.5) {
+          miss = "στο φιλέ";
+          ty = NET_Y + 1;
+          clear = null;
+        } else {
+          miss = "άουτ";
+          if (Math.random() < 0.6) ty = L + 1 + Math.random() * 2.5;
+          else tx = (tx > 0 ? 1 : -1) * (HALF_W + 0.6 + Math.random());
+        }
+      }
+    } else if (lob) {
+      // Lob: scooped from low to high, the ball flies high and deep.
+      speed = H.lobSpeed + 3 * power;
+      ty = L - 1.5 - Math.random() * 2.5 + (q.label === "Τέλειο!" ? 0 : (Math.abs(err) / H.window) * (Math.random() < 0.5 ? -4 : 3));
+      clear = H.lobClear;
     }
     if (power < 0.06) {
       ty = NET_Y - 1;
@@ -770,7 +803,7 @@ export class Tennis {
     this.launch(this.ball.p, { x: tx, y: ty }, speed, clear);
     this.afterHit(who, power);
     this.opts.onHit?.(who, power);
-    const name = smash ? "Καρφί!" : side === "forehand" ? "Forehand" : side === "backhand" ? "Backhand" : "Από ψηλά";
+    const name = smash ? (miss ? `Καρφί… ${miss}` : "Καρφί!") : lob ? "Lob ⤴" : side === "forehand" ? "Forehand" : side === "backhand" ? "Backhand" : "Από ψηλά";
     this.popup(q.label, this.who(who, `${name} · ${Math.round(power * 100)}%${q.sub ? " · " + q.sub : ""}`), q.color);
     if (q.label === "Τέλειο!") this.fx("perfect");
   }

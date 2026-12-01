@@ -119,6 +119,13 @@ export class Court3D {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Render at more pixels (e.g. full screen on a TV). Ignored once the quality had to drop. */
+  setSharpness(ratio: number) {
+    if (this.quality < 2) return;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(this.baseW, this.baseH, false);
+  }
+
   /** Slow computer? Step down: sharper → normal → no shadows. */
   private adaptQuality() {
     const now = performance.now();

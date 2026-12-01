@@ -5,6 +5,7 @@ import type { CalibrateMsg, ControllerToGame, GameToController, RawMsg, SwingMsg
 import { normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 import { SwingDetector } from "./swing";
+import { BodyMove } from "./body";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const startBtn = $<HTMLButtonElement>("start");
@@ -58,7 +59,10 @@ function onMotion(e: DeviceMotionEvent) {
   state.accelerationIncludingGravity = vec(e.accelerationIncludingGravity);
   state.motionInterval = e.interval;
 
-  const ev = detector.update({ t: performance.now(), rate: state.rotationRate, orientation: state.orientation, up: gravityUp(e) });
+  const now = performance.now();
+  const rot = state.rotationRate;
+  body.update(now, state.acceleration, state.orientation, Math.hypot(rot.alpha, rot.beta, rot.gamma), gSign);
+  const ev = detector.update({ t: now, rate: state.rotationRate, orientation: state.orientation, up: gravityUp(e) });
   if (ev) onSwing(ev);
 }
 
@@ -84,6 +88,8 @@ function gravityUp(e: DeviceMotionEvent): [number, number, number] | undefined {
   return [(gSign * v[0]) / n, (gSign * v[1]) / n, (gSign * v[2]) / n];
 }
 const detector = new SwingDetector();
+const body = new BodyMove();
+let bodyOn = localStorage.getItem("itennis-body") !== "0";
 let lastSwingText = "";
 function onSwing(ev: SwingMsg) {
   send(ev);
@@ -306,6 +312,7 @@ startBtn.addEventListener("click", async () => {
   calBtn.hidden = false;
   $("toss").hidden = false;
   $("pad-wrap").hidden = false;
+  $("body-wrap").hidden = false;
   live.hidden = false;
   hint.textContent = "Κράτα το κινητό σαν ρακέτα, σε ουδέτερη θέση, και πάτα «Calibrate».";
 
@@ -318,6 +325,7 @@ startBtn.addEventListener("click", async () => {
 calBtn.addEventListener("click", () => {
   const msg: CalibrateMsg = { type: "calibrate", orientation: { ...state.orientation } };
   detector.setCalibration(state.orientation);
+  body.calibrate(state.orientation);
   send(msg);
   navigator.vibrate?.(40);
   hint.textContent = "Έγινε calibrate ✓ (μπορείς να το ξαναπατήσεις όποτε θέλεις)";
@@ -353,6 +361,7 @@ const knob = $("knob");
 let flip = localStorage.getItem("itennis-pad-flip") === "1";
 let moveX = 0;
 let sentX = 0;
+let sentY = 0;
 let sentAt = 0;
 let padStart = 0;
 const PAD_RANGE = 70; // px of drag for full speed
@@ -364,14 +373,22 @@ function setMove(x: number) {
 }
 function pushMove(force = false) {
   const now = performance.now();
-  const x = Math.round((flip ? -moveX : moveX) * 100) / 100;
+  // Thumb on the strip wins; otherwise small movements of the phone (if switched on).
+  const useBody = bodyOn && !pad.classList.contains("active");
+  const raw = useBody ? body.x : moveX;
+  const x = Math.round((flip ? -raw : raw) * 100) / 100;
+  const y = useBody ? Math.round(body.y * 100) / 100 : 0;
+  const same = x === sentX && y === sentY;
   if (!force) {
-    if (x === sentX && (x === 0 || now - sentAt < 250)) return;
-    if (x !== sentX && now - sentAt < 33) return; // at most ~30 a second; the timer sends the rest
+    if (same && ((x === 0 && y === 0) || now - sentAt < 250)) return;
+    if (!same && now - sentAt < 33) return; // at most ~30 a second; the timer sends the rest
   }
-  send({ type: "move", x });
+  send({ type: "move", x, y });
   sentX = x;
+  sentY = y;
   sentAt = now;
+  const arrows = `${y > 0 ? "⬆ μπροστά " : y < 0 ? "⬇ πίσω " : ""}${x > 0 ? "➡ δεξιά" : x < 0 ? "⬅ αριστερά" : ""}`;
+  $("body-ind").textContent = arrows || (bodyOn ? "στέκεσαι" : "");
 }
 // Keep a held direction alive (the screen stops you if it hears nothing for a second).
 setInterval(() => pushMove(), 40);
@@ -396,4 +413,14 @@ $("pad-flip").addEventListener("click", () => {
   localStorage.setItem("itennis-pad-flip", flip ? "1" : "0");
   navigator.vibrate?.(20);
   log(flip ? "αντίχειρας: αντίστροφα" : "αντίχειρας: κανονικά");
+});
+
+const bodyBtn = $("body-toggle");
+const showBody = () => (bodyBtn.textContent = bodyOn ? "🚶 Κίνηση με το σώμα: ΝΑΙ" : "🚶 Κίνηση με το σώμα: ΟΧΙ");
+showBody();
+bodyBtn.addEventListener("click", () => {
+  bodyOn = !bodyOn;
+  localStorage.setItem("itennis-body", bodyOn ? "1" : "0");
+  showBody();
+  log(bodyOn ? "κίνηση με το σώμα: ναι" : "κίνηση με το σώμα: όχι");
 });

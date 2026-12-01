@@ -216,8 +216,11 @@ export class SwingDetector {
         }
       } else {
         // From the centre: go by the spin direction, but only for a clear sideways swing.
-        if (Math.abs(a.spinUp) < 0.3 * peakMag) return null;
-        side = Math.sign(a.spinUp) === fh ? "forehand" : "backhand";
+        if (Math.abs(a.spinUp) < 0.3 * peakMag) {
+          // A scoop from low to high straight in front: a lob (the game sees the vertical angle).
+          if (a.verticalAngle < CONFIG.hit.lobAngle) return null;
+          side = a.spinUp * fh < 0 ? "backhand" : "forehand";
+        } else side = Math.sign(a.spinUp) === fh ? "forehand" : "backhand";
       }
     }
     this.lastRaised = -Infinity;
