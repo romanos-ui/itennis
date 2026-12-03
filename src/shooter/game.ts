@@ -29,6 +29,8 @@ export const SHOOT = {
     normal: { windup: 1.9, orb: 3.4, label: "Κανονικό" },
     hard: { windup: 1.35, orb: 2.7, label: "Δύσκολο" },
   },
+  /** Two players: aim rings close faster, extra drones, tougher boss. */
+  coop: { windup: 0.75, bossHp: 1.7, panelHp: 8, orb: 0.8 },
   points: { trooper: 100, heavy: 300, drone: 150, orb: 50, panel: 250, boss: 2000, hostage: 200 },
 };
 
@@ -205,7 +207,37 @@ interface Popup {
   at: number;
 }
 
+/** One gun: player 1 (white / green) or player 2 (orange). */
+interface Player {
+  aim: THREE.Vector2;
+  aimTarget: THREE.Vector2;
+  ammo: number;
+  reloadUntil: number;
+  shotAt: number;
+  hitMarkAt: number;
+  hover: "enemy" | "hostage" | "";
+  gun: THREE.Group;
+  flash: THREE.Mesh;
+  light: THREE.PointLight;
+  shots: number;
+  hits: number;
+  kills: number;
+  points: number;
+}
+
+export const PLAYER_COLORS = ["#ffffff", "#ffa94d"];
+const GUN_ACCENT = [0x18f08a, 0xff8c1a];
+
+export interface PlayerResult {
+  shots: number;
+  hits: number;
+  kills: number;
+  points: number;
+}
+
 export interface MissionResult {
+  /** Per player (one entry when playing alone). */
+  players: PlayerResult[];
   mission: number;
   score: number;
   total: number;
@@ -239,17 +271,14 @@ export class ShooterGame {
   private world = new THREE.Group();
   /** Things a bullet stops on (crates, walls, floor…). */
   private solid: THREE.Object3D[] = [];
-  private gun = new THREE.Group();
-  private flash!: THREE.Mesh;
-  private flashLight = new THREE.PointLight(0xffc870, 0, 12, 1.5);
+  private players: Player[] = [];
   private beam = new THREE.Group();
   private ray = new THREE.Raycaster();
 
   private now = 0;
   private last = 0;
-  /** Smoothed aim and where it is heading, -1…1. */
-  private aim = new THREE.Vector2();
-  private aimTarget = new THREE.Vector2();
+  /** Two players: one gun each, shared hearts, harder enemies. */
+  coop = false;
   private targets: Target[] = [];
   private bits: Bit[] = [];
   private popups: Popup[] = [];
@@ -266,18 +295,15 @@ export class ShooterGame {
   private look = new THREE.Vector3();
   private walkDur = 1;
   private spawned = 0;
+  /** This stop's spawns (plus the extra ones when two play), by time. */
+  private queue: Spawn[] = [];
 
   // player
   private health = SHOOT.health;
-  private ammo = SHOOT.clip;
-  private reloadUntil = 0;
   private hurtAt = -9;
-  private shotAt = -9;
-  private hitMarkAt = -9;
   private score = 0;
   private missionStartScore = 0;
   private stats = { kills: 0, shots: 0, hits: 0, saved: 0, lost: 0, damage: 0, startAt: 0 };
-  private hover: "enemy" | "hostage" | "" = "";
 
   constructor(canvas: HTMLCanvasElement, hudCanvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -290,7 +316,7 @@ export class ShooterGame {
     this.hud = hudCanvas.getContext("2d")!;
     this.scene.add(this.world);
     this.build();
-    this.buildGun();
+    this.players = [this.buildGun(0), this.buildGun(1)];
     const s = MISSIONS[0].start;
     this.camera.position.set(s.cam[0], SHOOT.eye, s.cam[1]);
     this.look.set(...s.look);
@@ -299,32 +325,43 @@ export class ShooterGame {
 
   // ------------------------------------------------------------ input
 
-  /** Where the player aims: x, y from -1 (left / bottom) to 1 (right / top). */
-  setAim(x: number, y: number) {
-    this.aimTarget.set(Math.max(-1, Math.min(1, x)), Math.max(-1, Math.min(1, y)));
+  /** Where player p aims: x, y from -1 (left / bottom) to 1 (right / top). */
+  setAim(x: number, y: number, p = 0) {
+    this.players[p].aimTarget.set(Math.max(-1, Math.min(1, x)), Math.max(-1, Math.min(1, y)));
   }
 
-  get ammoLeft() {
-    return this.ammo;
+  /** Player 1's aim / ammo (for tests). */
+  get aim() {
+    return this.players[0].aim;
+  }
+  get ammo() {
+    return this.players[0].ammo;
   }
 
-  fire() {
-    if (this.state !== "play") return;
+  private get playing() {
+    return this.coop ? 2 : 1;
+  }
+
+  fire(p = 0) {
+    if (this.state !== "play" || p >= this.playing) return;
+    const pl = this.players[p];
     this.sfx.unlock();
-    if (this.now < this.reloadUntil) return;
-    if (this.ammo <= 0) {
+    if (this.now < pl.reloadUntil) return;
+    const tag = this.coop ? `Π${p + 1}: ` : "";
+    if (pl.ammo <= 0) {
       this.sfx.empty();
-      this.popup("Άδειο!", "τίναξε το κινητό για γέμισμα", "#ffd43b", 0.8);
-      if (this.level === "easy") this.reload();
+      this.popup(`${tag}Άδειο!`, "τίναξε το κινητό για γέμισμα", "#ffd43b", 0.8);
+      if (this.level === "easy") this.reload(p);
       return;
     }
-    this.ammo--;
+    pl.ammo--;
+    pl.shots++;
     this.stats.shots++;
-    this.shotAt = this.now;
+    pl.shotAt = this.now;
     this.sfx.shot();
-    if (this.ammo === 0 && this.level === "easy") setTimeout(() => this.reload(), 250);
+    if (pl.ammo === 0 && this.level === "easy") setTimeout(() => this.reload(p), 250);
 
-    this.ray.setFromCamera(this.aim, this.camera);
+    this.ray.setFromCamera(pl.aim, this.camera);
     const live = this.targets.filter((t) => t.state !== "dead").map((t) => t.group);
     const hits = this.ray.intersectObjects([...live, ...this.solid], true);
     const h = hits.find((x) => x.object.visible && !(x.object.userData.ghost as boolean));
@@ -335,15 +372,17 @@ export class ShooterGame {
       return;
     }
     this.stats.hits++;
-    this.hitMarkAt = this.now;
-    this.damage(tgt, h.object, h.point);
+    pl.hits++;
+    pl.hitMarkAt = this.now;
+    this.damage(tgt, h.object, h.point, p);
   }
 
-  reload() {
-    if (this.state !== "play" || this.now < this.reloadUntil || this.ammo === SHOOT.clip) return;
-    this.reloadUntil = this.now + SHOOT.reloadTime;
+  reload(p = 0) {
+    const pl = this.players[p];
+    if (this.state !== "play" || this.now < pl.reloadUntil || pl.ammo === SHOOT.clip) return;
+    pl.reloadUntil = this.now + SHOOT.reloadTime;
     this.sfx.reload();
-    setTimeout(() => (this.ammo = SHOOT.clip), SHOOT.reloadTime * 1000 - 20);
+    setTimeout(() => (pl.ammo = SHOOT.clip), SHOOT.reloadTime * 1000 - 20);
   }
 
   // ------------------------------------------------------------ flow
@@ -356,8 +395,7 @@ export class ShooterGame {
     this.clearTargets();
     this.missionStartScore = this.score;
     this.health = SHOOT.health;
-    this.ammo = SHOOT.clip;
-    this.reloadUntil = 0;
+    for (const pl of this.players) Object.assign(pl, { ammo: SHOOT.clip, reloadUntil: 0, shots: 0, hits: 0, kills: 0, points: 0 });
     this.stats = { kills: 0, shots: 0, hits: 0, saved: 0, lost: 0, damage: 0, startAt: this.now };
     this.popups = [];
     const m = MISSIONS[i];
@@ -404,6 +442,7 @@ export class ShooterGame {
     const acc = st.shots ? st.hits / st.shots : 0;
     const stars = st.lost === 0 && st.damage <= 1 && acc >= 0.55 ? 3 : st.damage <= 3 && acc >= 0.35 ? 2 : 1;
     return {
+      players: this.players.slice(0, this.playing).map((p) => ({ shots: p.shots, hits: p.hits, kills: p.kills, points: p.points })),
       mission: this.mission,
       score: Math.round(this.score - this.missionStartScore),
       total: Math.round(this.score),
@@ -454,7 +493,7 @@ export class ShooterGame {
     const dt = this.last ? Math.min(0.1, this.now - this.last) : 0;
     this.last = this.now;
     const k = 1 - Math.exp(-dt * 22);
-    this.aim.lerp(this.aimTarget, k);
+    for (const pl of this.players) pl.aim.lerp(pl.aimTarget, k);
     if (this.state === "play") this.step(dt);
     this.animate(dt);
     this.render();
@@ -474,13 +513,22 @@ export class ShooterGame {
         this.phase = "fight";
         this.phaseAt = now;
         this.spawned = 0;
+        this.queue = [...stop.spawns];
+        if (this.coop) {
+          // Two guns: every guard / heavy brings a drone, every second drone a guard in the open.
+          stop.spawns.forEach((sp, i) => {
+            if (sp.kind === "trooper" || sp.kind === "heavy") this.queue.push(D([-sp.p[0] * 0.8 + (i % 2 ? 1.5 : -1.5), 3.6 + (i % 3) * 0.5, sp.p[2] - 2], sp.at + 1.3, i % 2 ? 1 : -1));
+            else if (sp.kind === "drone" && i % 2 === 0) this.queue.push(T([sp.p[0] * -0.5, 0, sp.p[2] - 3], sp.at + 2, false, i % 4 ? 1 : -1));
+          });
+          this.queue.sort((a, b) => a.at - b.at);
+        }
         if (stop.radio) this.say(stop.radio);
       }
     } else if (this.phase === "fight") {
       const t = now - this.phaseAt;
-      while (this.spawned < stop.spawns.length && stop.spawns[this.spawned].at <= t) this.spawn(stop.spawns[this.spawned++]);
+      while (this.spawned < this.queue.length && this.queue[this.spawned].at <= t) this.spawn(this.queue[this.spawned++]);
       const left = this.targets.some((x) => x.state !== "dead" && x.kind !== "civilian");
-      if (this.spawned >= stop.spawns.length && !left) {
+      if (this.spawned >= this.queue.length && !left) {
         this.phase = "clear";
         this.phaseAt = now;
         for (const x of this.targets) if (x.kind === "civilian" && x.state !== "dead") this.rescue(x);
@@ -494,7 +542,7 @@ export class ShooterGame {
   }
 
   private windup() {
-    return SHOOT.level[this.level].windup;
+    return SHOOT.level[this.level].windup * (this.coop ? SHOOT.coop.windup : 1);
   }
 
   private updateTargets(dt: number) {
@@ -670,7 +718,7 @@ export class ShooterGame {
     return null;
   }
 
-  private damage(t: Target, part: THREE.Object3D, at: THREE.Vector3) {
+  private damage(t: Target, part: THREE.Object3D, at: THREE.Vector3, by = 0) {
     if (t.kind === "civilian") {
       t.state = "dead";
       this.stats.lost++;
@@ -693,7 +741,7 @@ export class ShooterGame {
         if (p.hp <= 0) {
           p.mesh.visible = false;
           this.breakUp(p.armor, at, 1);
-          this.score += SHOOT.points.panel;
+          this.award(by, SHOOT.points.panel);
           this.sfx.breakApart(true);
           const left = t.panels!.filter((x) => x.hp > 0).length;
           if (left) this.popup("Πλάκα έσπασε!", `έμειναν ${left}`, "#66d9ff", 1.3);
@@ -708,8 +756,9 @@ export class ShooterGame {
         this.sfx.ping();
         t.hitAt = this.now;
         if (t.hp <= 0) {
-          this.score += SHOOT.points.boss;
+          this.award(by, SHOOT.points.boss);
           this.stats.kills++;
+          this.players[by].kills++;
           this.sfx.boom();
           for (let i = 0; i < 6; i++) {
             const p = t.group.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 2));
@@ -735,25 +784,26 @@ export class ShooterGame {
       this.popup("Θωρακισμένος!", `άλλες ${t.hp}`, "#ffa94d", 0.7);
       return;
     }
-    this.kill(t, true, at);
+    this.kill(t, true, at, by);
   }
 
-  private kill(t: Target, byYou: boolean, at?: THREE.Vector3) {
+  private kill(t: Target, byYou: boolean, at?: THREE.Vector3, by = 0) {
     t.state = "dead";
     if (t.laser) t.laser.visible = false;
     const p = at ?? t.group.position.clone();
     if (t.kind === "orb") {
       this.flashAt(t.group.position, 0xffa040, byYou ? 0.8 : 0.5);
       if (byYou) {
-        this.score += SHOOT.points.orb;
+        this.award(by, SHOOT.points.orb);
         this.sfx.breakApart();
       }
       return;
     }
     if (byYou) {
       const pts = SHOOT.points[t.kind as "trooper" | "heavy" | "drone"] ?? 100;
-      this.score += pts;
+      this.award(by, pts);
       this.stats.kills++;
+      this.players[by].kills++;
       this.onKill?.();
       this.popup(`+${pts}`, undefined, "#69db7c", 0.7);
     }
@@ -813,7 +863,7 @@ export class ShooterGame {
       hp: 1,
       state: "aim",
       t0: this.now,
-      dur: SHOOT.level[this.level].orb,
+      dur: SHOOT.level[this.level].orb * (this.coop ? SHOOT.coop.orb : 1),
       base: from.clone(),
       side: 1,
       cover: false,
@@ -821,7 +871,7 @@ export class ShooterGame {
       muzzle: new THREE.Object3D(),
       crouch: 0,
       from,
-      flight: SHOOT.level[this.level].orb,
+      flight: SHOOT.level[this.level].orb * (this.coop ? SHOOT.coop.orb : 1),
       hitAt: -9,
     };
     const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.38, 1), new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xff7a1a, emissiveIntensity: 1.8, flatShading: true }));
@@ -872,7 +922,7 @@ export class ShooterGame {
     if (heavy) {
       this.box(0.9, 0.16, 0.44, dark, 0, 1.5, 0, g);
       g.scale.setScalar(1.25);
-      t.hp = 3;
+      t.hp = this.coop ? 5 : 3;
       t.crouch = 1.35;
     }
     t.eye = eye;
@@ -927,7 +977,7 @@ export class ShooterGame {
 
   private makeBoss(t: Target) {
     const g = t.group;
-    t.hp = 14;
+    t.hp = Math.round(14 * (this.coop ? SHOOT.coop.bossHp : 1));
     const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.25, 1), new THREE.MeshStandardMaterial({ color: 0x2a0f45, emissive: 0x9b4dff, emissiveIntensity: 1, flatShading: true, metalness: 0.4, roughness: 0.3 }));
     g.add(core);
     t.core = core;
@@ -946,7 +996,7 @@ export class ShooterGame {
       const m = new THREE.MeshStandardMaterial({ color: 0x0b6b8f, emissive: 0x33ccff, emissiveIntensity: 2.4 });
       const spot = this.box(horiz ? 0.55 : 1.05, horiz ? 1.05 : 0.55, 0.12, m, 0, 0, 0.3, armor);
       spot.userData.panel = i;
-      t.panels!.push({ mesh: spot, armor, hp: 5 });
+      t.panels!.push({ mesh: spot, armor, hp: this.coop ? SHOOT.coop.panelHp : 5 });
     });
     // Spikes / ring around it.
     const ring = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.12, 8, 40), frame);
@@ -959,24 +1009,48 @@ export class ShooterGame {
     this.sfx.alarm();
   }
 
-  private buildGun() {
-    const g = this.gun;
+  private buildGun(p: number): Player {
+    const g = new THREE.Group();
     const metal = this.mat(0x2b2f35, { metalness: 0.8, roughness: 0.35 });
     const grip = this.mat(0x1b1d21, { metalness: 0.2, roughness: 0.8 });
-    const accent = new THREE.MeshStandardMaterial({ color: 0x0f6e4a, emissive: 0x18f08a, emissiveIntensity: 0.9 });
+    const accent = new THREE.MeshStandardMaterial({ color: GUN_ACCENT[p], emissive: GUN_ACCENT[p], emissiveIntensity: 0.9 });
     this.box(0.07, 0.08, 0.36, metal, 0, 0, -0.1, g);
     this.box(0.05, 0.05, 0.12, metal, 0, 0.0, -0.33, g);
     const handle = this.box(0.06, 0.17, 0.08, grip, 0, -0.11, 0.03, g);
     handle.rotation.x = -0.25;
     this.box(0.02, 0.012, 0.22, accent, 0, 0.046, -0.12, g);
-    this.flash = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    this.flash.position.set(0, 0, -0.43);
-    this.flash.visible = false;
-    g.add(this.flash);
-    g.add(this.flashLight);
-    this.flashLight.position.set(0, 0, -0.5);
+    const flash = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    flash.position.set(0, 0, -0.43);
+    flash.visible = false;
+    g.add(flash);
+    const light = new THREE.PointLight(0xffc870, 0, 12, 1.5);
+    light.position.set(0, 0, -0.5);
+    g.add(light);
     g.scale.setScalar(0.75);
+    g.visible = p === 0;
     this.camera.add(g);
+    return {
+      aim: new THREE.Vector2(),
+      aimTarget: new THREE.Vector2(),
+      ammo: SHOOT.clip,
+      reloadUntil: 0,
+      shotAt: -9,
+      hitMarkAt: -9,
+      hover: "",
+      gun: g,
+      flash,
+      light,
+      shots: 0,
+      hits: 0,
+      kills: 0,
+      points: 0,
+    };
+  }
+
+  /** Points for player p (and the team). */
+  private award(p: number, pts: number) {
+    this.score += pts;
+    this.players[p].points += pts;
   }
 
   // ------------------------------------------------------------ the island
@@ -1305,33 +1379,39 @@ export class ShooterGame {
     const fwd = this.look.clone().sub(cam.position).normalize();
     const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
     const shake = Math.max(0, 1 - (now - this.hurtAt) / 0.35) * 0.12;
+    // With two players the view doesn't follow either crosshair.
+    const sway = this.coop ? new THREE.Vector2() : this.players[0].aim;
     const tgt = this.look
       .clone()
-      .addScaledVector(right, this.aim.x * 1.4 + (Math.random() - 0.5) * shake * 6)
-      .add(new THREE.Vector3(0, this.aim.y * 0.8 + (Math.random() - 0.5) * shake * 6, 0));
+      .addScaledVector(right, sway.x * 1.4 + (Math.random() - 0.5) * shake * 6)
+      .add(new THREE.Vector3(0, sway.y * 0.8 + (Math.random() - 0.5) * shake * 6, 0));
     cam.lookAt(tgt);
 
-    // Gun follows the crosshair, kicks on each shot.
-    const since = now - this.shotAt;
-    const kick = Math.max(0, 1 - since / 0.12);
-    const reload = now < this.reloadUntil ? Math.sin(((this.reloadUntil - now) / SHOOT.reloadTime) * Math.PI) : 0;
+    // Guns follow their crosshairs and kick on each shot. Player 2's gun is on the left.
     const halfH = Math.tan((cam.fov / 2) * DEG), halfW = halfH * cam.aspect;
-    const aimDir = new THREE.Vector3(this.aim.x * halfW, this.aim.y * halfH, -1).normalize();
-    this.gun.position.set(0.3 + this.aim.x * 0.08, -0.27 + this.aim.y * 0.04 - reload * 0.12, -0.62 + kick * 0.05);
-    this.gun.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), aimDir);
-    this.gun.rotateX(kick * 0.35 - reload * 0.7);
-    this.flash.visible = since < 0.05;
-    this.flashLight.intensity = since < 0.06 ? 4 : 0;
-
-    // What's under the crosshair?
-    this.hover = "";
-    if (this.state === "play") {
-      this.ray.setFromCamera(this.aim, cam);
-      const live = this.targets.filter((t) => t.state !== "dead").map((t) => t.group);
-      const h = this.ray.intersectObjects([...live, ...this.solid], true).find((x) => x.object.visible && !x.object.userData.ghost);
-      const t = h ? this.targetOf(h.object) : null;
-      if (t) this.hover = t.kind === "civilian" ? "hostage" : "enemy";
-    }
+    const live = this.targets.filter((t) => t.state !== "dead").map((t) => t.group);
+    this.players.forEach((pl, i) => {
+      pl.gun.visible = i < this.playing;
+      pl.hover = "";
+      if (!pl.gun.visible) return;
+      const since = now - pl.shotAt;
+      const kick = Math.max(0, 1 - since / 0.12);
+      const reload = now < pl.reloadUntil ? Math.sin(((pl.reloadUntil - now) / SHOOT.reloadTime) * Math.PI) : 0;
+      const aimDir = new THREE.Vector3(pl.aim.x * halfW, pl.aim.y * halfH, -1).normalize();
+      const side = i === 0 ? 1 : -1;
+      pl.gun.position.set(side * 0.3 + pl.aim.x * 0.08, -0.27 + pl.aim.y * 0.04 - reload * 0.12, -0.62 + kick * 0.05);
+      pl.gun.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), aimDir);
+      pl.gun.rotateX(kick * 0.35 - reload * 0.7);
+      pl.flash.visible = since < 0.05;
+      pl.light.intensity = since < 0.06 ? 4 : 0;
+      // What's under the crosshair?
+      if (this.state === "play") {
+        this.ray.setFromCamera(pl.aim, cam);
+        const h = this.ray.intersectObjects([...live, ...this.solid], true).find((x) => x.object.visible && !x.object.userData.ghost);
+        const t = h ? this.targetOf(h.object) : null;
+        if (t) pl.hover = t.kind === "civilian" ? "hostage" : "enemy";
+      }
+    });
 
     this.renderer.render(this.scene, cam);
     this.drawHud();
@@ -1382,39 +1462,47 @@ export class ShooterGame {
         c.stroke();
       }
 
-      // Crosshair.
-      const cx = ((this.aim.x + 1) / 2) * W, cy = ((1 - this.aim.y) / 2) * H;
-      const col = this.hover === "enemy" ? "#ff4d4d" : this.hover === "hostage" ? "#74c0fc" : "#ffffff";
-      c.strokeStyle = col;
-      c.lineWidth = 2.5;
-      c.shadowColor = "#000";
-      c.shadowBlur = 4;
-      const gap = 7 + Math.max(0, 1 - (now - this.shotAt) / 0.15) * 8;
-      c.beginPath();
-      c.arc(cx, cy, 16, 0, Math.PI * 2);
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        c.moveTo(cx + dx * gap, cy + dy * gap);
-        c.lineTo(cx + dx * (gap + 14), cy + dy * (gap + 14));
-      }
-      c.stroke();
-      c.fillStyle = col;
-      c.fillRect(cx - 1.5, cy - 1.5, 3, 3);
-      if (this.hover === "hostage") {
-        c.font = "bold 15px system-ui, sans-serif";
-        c.fillText("ΟΜΗΡΟΣ", cx, cy + 36);
-      }
-      // Hit marker.
-      if (now - this.hitMarkAt < 0.15) {
-        c.strokeStyle = "#fff";
-        c.lineWidth = 3;
+      // Crosshairs (player 2: orange, with a "2").
+      this.players.slice(0, this.playing).forEach((pl, i) => {
+        const cx = ((pl.aim.x + 1) / 2) * W, cy = ((1 - pl.aim.y) / 2) * H;
+        const col = pl.hover === "enemy" ? "#ff4d4d" : pl.hover === "hostage" ? "#74c0fc" : PLAYER_COLORS[i];
+        c.strokeStyle = col;
+        c.lineWidth = 2.5;
+        c.shadowColor = "#000";
+        c.shadowBlur = 4;
+        const gap = 7 + Math.max(0, 1 - (now - pl.shotAt) / 0.15) * 8;
         c.beginPath();
-        for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
-          c.moveTo(cx + dx * 8, cy + dy * 8);
-          c.lineTo(cx + dx * 16, cy + dy * 16);
+        c.arc(cx, cy, 16, 0, Math.PI * 2);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          c.moveTo(cx + dx * gap, cy + dy * gap);
+          c.lineTo(cx + dx * (gap + 14), cy + dy * (gap + 14));
         }
         c.stroke();
-      }
-      c.shadowBlur = 0;
+        c.fillStyle = col;
+        c.fillRect(cx - 1.5, cy - 1.5, 3, 3);
+        c.textAlign = "center";
+        if (this.coop) {
+          c.font = "bold 14px system-ui, sans-serif";
+          c.fillStyle = PLAYER_COLORS[i];
+          c.fillText(`Π${i + 1}`, cx + 26, cy - 22);
+        }
+        if (pl.hover === "hostage") {
+          c.font = "bold 15px system-ui, sans-serif";
+          c.fillStyle = col;
+          c.fillText("ΟΜΗΡΟΣ", cx, cy + 36);
+        }
+        if (now - pl.hitMarkAt < 0.15) {
+          c.strokeStyle = "#fff";
+          c.lineWidth = 3;
+          c.beginPath();
+          for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+            c.moveTo(cx + dx * 8, cy + dy * 8);
+            c.lineTo(cx + dx * 16, cy + dy * 16);
+          }
+          c.stroke();
+        }
+        c.shadowBlur = 0;
+      });
 
       // Hearts, score, mission.
       c.textAlign = "left";
@@ -1430,21 +1518,29 @@ export class ShooterGame {
       const m = MISSIONS[this.mission];
       c.fillText(`Αποστολή ${this.mission + 1}/${MISSIONS.length} · ${m.title} · ${Math.min(this.stop + 1, m.stops.length)}/${m.stops.length}`, W / 2, 24);
 
-      // Ammo.
-      const reloading = now < this.reloadUntil;
-      for (let i = 0; i < SHOOT.clip; i++) {
-        c.fillStyle = i < this.ammo && !reloading ? "#ffd43b" : "#ffffff33";
-        c.fillRect(W - 24 - i * 16, H - 56, 9, 34);
-      }
-      c.textAlign = "right";
-      c.font = "bold 18px system-ui, sans-serif";
-      if (reloading) {
-        c.fillStyle = "#fff";
-        c.fillText("Γέμισμα…", W - 20, H - 72);
-      } else if (this.ammo === 0 && Math.floor(now * 4) % 2) {
-        c.fillStyle = "#ff6b6b";
-        c.fillText("ΓΕΜΙΣΕ! τίναξε το κινητό / R", W - 20, H - 72);
-      }
+      // Ammo: player 1 bottom right, player 2 bottom left.
+      this.players.slice(0, this.playing).forEach((pl, i) => {
+        const right = i === 0;
+        const reloading = now < pl.reloadUntil;
+        for (let k = 0; k < SHOOT.clip; k++) {
+          c.fillStyle = k < pl.ammo && !reloading ? (right ? "#ffd43b" : "#ffa94d") : "#ffffff33";
+          c.fillRect(right ? W - 24 - k * 16 : 15 + k * 16, H - 56, 9, 34);
+        }
+        c.textAlign = right ? "right" : "left";
+        c.font = "bold 18px system-ui, sans-serif";
+        const x = right ? W - 20 : 20;
+        if (this.coop) {
+          c.fillStyle = PLAYER_COLORS[i];
+          c.fillText(`Π${i + 1} · ${pl.points}`, x, H - 100);
+        }
+        if (reloading) {
+          c.fillStyle = "#fff";
+          c.fillText("Γέμισμα…", x, H - 72);
+        } else if (pl.ammo === 0 && Math.floor(now * 4) % 2) {
+          c.fillStyle = "#ff6b6b";
+          c.fillText(right && !this.coop ? "ΓΕΜΙΣΕ! τίναξε το κινητό / R" : "ΓΕΜΙΣΕ! τίναξε το κινητό", x, H - 72);
+        }
+      });
 
       // Radio.
       if (this.radio && now < this.radio.until) {

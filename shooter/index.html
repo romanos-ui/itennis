@@ -33,11 +33,13 @@
                   <button data-v="18">Μικρή κίνηση</button><button data-v="26" class="on">Κανονική</button><button data-v="36">Μεγάλη κίνηση</button>
                 </div>
               </div>
+              <div id="coop-note" class="coop-note hidden">👥 Δύο παίκτες: περισσότεροι εχθροί και πιο γρήγοροι!</div>
               <button id="play" class="play-btn">Ξεκίνα ▶</button>
               <p class="muted" id="menu-hint">ή πάτα ΠΥΡ στο κινητό</p>
               <p class="help" id="help">Κράτα το κινητό σαν τηλεκοντρόλ, με την πάνω άκρη προς την οθόνη. Στρίψε το για να σημαδέψεις,
                 πάτα το κόκκινο <b>ΠΥΡ</b> για να πυροβολήσεις και <b>τίναξε</b> το κινητό (ή πάτα «Γέμισμα») για να γεμίσεις.
                 «🎯 Κέντρο» στο κινητό ξαναφέρνει το σημάδι στη μέση.<br />
+                Για δύο παίκτες: ο δεύτερος σαρώνει το QR «Παίκτης 2» δίπλα (γίνεται πιο δύσκολο!).<br />
                 Χωρίς κινητό: σημάδεψε με το ποντίκι, κλικ = πυρ, R ή δεξί κλικ = γέμισμα · διπλό κλικ έξω από το παιχνίδι: πλήρης οθόνη (ή το κουμπί)</p>
             </div>
           </div>
@@ -55,6 +57,13 @@
         <a id="url" class="url" target="_blank"></a>
         <div id="status" class="status">Σύνδεση…</div>
         <p class="muted">Στο κινητό: «Έναρξη», σημάδεψε το κέντρο της οθόνης και πάτα «🎯 Κέντρο».</p>
+        <div id="p2" class="p2">
+          <h3>👥 Παίκτης 2 (προαιρετικά)</h3>
+          <canvas id="qr2"></canvas>
+          <div class="room">Κωδικός: <b id="room2">…</b></div>
+          <a id="url2" class="url" target="_blank"></a>
+          <div id="status2" class="status">Σάρωσε με δεύτερο κινητό για να παίξετε μαζί.</div>
+        </div>
         <pre id="log" class="log"></pre>
       </section>
     </main>

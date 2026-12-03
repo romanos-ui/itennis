@@ -4,7 +4,7 @@ import { log } from "../shared/log";
 import type { RawMsg } from "../shared/protocol";
 import { makeRoomCode } from "../shared/room";
 import { PhoneLink } from "../game/link";
-import { MISSIONS, STORY, ShooterGame, type Level, type MissionResult } from "./game";
+import { MISSIONS, PLAYER_COLORS, STORY, ShooterGame, type Level, type MissionResult } from "./game";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -12,72 +12,98 @@ $("version").textContent = `v${VERSION}`;
 const room = makeRoomCode();
 $("room").textContent = room;
 
-// ---------- Phone link (same QR / relay as the other games) ----------
-function controllerUrl(): string {
+// ---------- Phone links: one room (and QR) per player ----------
+function controllerUrl(code: string): string {
   const url = new URL("../controller/", location.href);
-  url.search = `?room=${room}`;
+  url.search = `?room=${code}`;
   if ((url.hostname === "localhost" || url.hostname === "127.0.0.1") && __LAN_IP__) url.hostname = __LAN_IP__;
   return url.toString();
 }
-const ctrlUrl = controllerUrl();
+const ctrlUrl = controllerUrl(room);
 $<HTMLAnchorElement>("url").href = ctrlUrl;
 $("url").textContent = ctrlUrl;
 QRCode.toCanvas($<HTMLCanvasElement>("qr"), ctrlUrl, { width: 256, margin: 2 });
+const room2 = makeRoomCode();
+const ctrlUrl2 = controllerUrl(room2);
+$("room2").textContent = room2;
+$<HTMLAnchorElement>("url2").href = ctrlUrl2;
+$("url2").textContent = ctrlUrl2;
+QRCode.toCanvas($<HTMLCanvasElement>("qr2"), ctrlUrl2, { width: 200, margin: 2 });
 
 const game = new ShooterGame($<HTMLCanvasElement>("world"), $<HTMLCanvasElement>("hud"));
 (window as unknown as { shooter: ShooterGame }).shooter = game; // for the console / tests
 
 // ---------- Aim: phone angles → point on the screen ----------
 let range = Number(localStorage.getItem("shooter-aim") ?? 26);
-/** Elevation of the phone when "Κέντρο" was pressed (the left/right is zeroed on the phone). */
-let elev0 = 0;
-let lastElev = 0;
 let lastPhoneAt = -Infinity;
-const aimFrom = (right: number, elev: number) => {
-  // Vertical range a bit smaller: the screen is wider than tall.
-  game.setAim(right / range, (elev - elev0) / (range * 0.62));
-};
 
-const phone = new PhoneLink(room, {
-  game: "shooter",
-  onSwing: () => {},
-  onToss: () => {},
-  onStatus: (_text, ok) => {
-    const el = $("status");
-    el.textContent = ok ? "Το κινητό συνδέθηκε ✓ Σημάδεψε τη μέση της οθόνης και πάτα «🎯 Κέντρο»." : "Περιμένω το κινητό…";
-    el.className = `status ${ok ? "ok" : ""}`;
-    $("join").classList.toggle("connected", ok);
-  },
-  onRaw: (m: RawMsg) => {
-    if (!m.zone) return;
-    lastPhoneAt = performance.now();
-    lastElev = m.zone.elev;
-    aimFrom(m.zone.right, m.zone.elev);
-  },
-  onFire: (m) => {
-    aimFrom(m.right, m.elev);
-    trigger();
-  },
-  onReload: () => game.reload(),
-  onCalibrate: () => {
-    elev0 = lastElev;
-    game.setAim(0, 0);
-    log("κέντρο στόχευσης ✓");
-  },
-});
+/** One phone = one gun (p = 0 for player 1, 1 for player 2). */
+function gunLink(code: string, p: number, statusId: string) {
+  /** Elevation of the phone when "Κέντρο" was pressed (left/right is zeroed on the phone). */
+  let elev0 = 0;
+  let lastElev = 0;
+  // Vertical range a bit smaller: the screen is wider than tall.
+  const aimFrom = (right: number, elev: number) => game.setAim(right / range, (elev - elev0) / (range * 0.62), p);
+  const link: PhoneLink = new PhoneLink(code, {
+    game: "shooter",
+    onSwing: () => {},
+    onToss: () => {},
+    onStatus: (_text, ok) => {
+      const el = $(statusId);
+      el.textContent = ok
+        ? `${p ? "Παίκτης 2" : "Το κινητό"} συνδέθηκε ✓ Σημάδεψε τη μέση της οθόνης και πάτα «🎯 Κέντρο».`
+        : p ? "Περιμένω το κινητό του Παίκτη 2…" : "Περιμένω το κινητό…";
+      el.className = `status ${ok ? "ok" : ""}`;
+      if (p === 1) onPlayer2(ok);
+      else $("join").classList.toggle("connected", ok);
+    },
+    onRaw: (m: RawMsg) => {
+      if (!m.zone) return;
+      if (p === 0) lastPhoneAt = performance.now();
+      lastElev = m.zone.elev;
+      aimFrom(m.zone.right, m.zone.elev);
+    },
+    onFire: (m) => {
+      aimFrom(m.right, m.elev);
+      trigger(p);
+    },
+    onReload: () => game.reload(p),
+    onCalibrate: () => {
+      elev0 = lastElev;
+      game.setAim(0, 0, p);
+      log(`Π${p + 1}: κέντρο στόχευσης ✓`);
+    },
+  });
+  return link;
+}
+const phone = gunLink(room, 0, "status");
+const phone2 = gunLink(room2, 1, "status2");
+
+/** Player 2 joined (or left): two guns and harder enemies from now on. */
+function onPlayer2(ok: boolean) {
+  if (ok && !game.coop) {
+    game.coop = true;
+    log("Παίκτης 2 μπήκε: πιο δύσκολο!");
+  } else if (!ok && game.state !== "play") game.coop = false;
+  $("coop-note").classList.toggle("hidden", !game.coop);
+}
 
 /** Fire, or press the menu's button if the menu is showing. */
-function trigger() {
-  if (game.state === "play") return game.fire();
+function trigger(p = 0) {
+  if (game.state === "play") return game.fire(p);
   if (!$("menu").classList.contains("hidden") && performance.now() - menuShownAt > 900) $("play").click();
 }
 
 setInterval(() => {
   const rtt = phone.rtt;
+  if (phone2.connected && isFinite(phone2.rtt)) return ($("ping").textContent = `ping ${Math.round(rtt)} / ${Math.round(phone2.rtt)} ms`);
   $("ping").textContent = isFinite(rtt) ? `ping ${Math.round(rtt)} ms` : "ping: –";
 }, 500);
 
-game.onHurt = () => phone.send({ type: "vibrate", ms: 300 });
+game.onHurt = () => {
+  phone.send({ type: "vibrate", ms: 300 });
+  if (game.coop) phone2.send({ type: "vibrate", ms: 300 });
+};
 game.onKill = () => phone.send({ type: "vibrate", ms: 40 });
 
 // ---------- Screens: title → briefing → mission → result … ----------
@@ -125,6 +151,8 @@ function briefing(i: number) {
 }
 
 function play(i: number) {
+  game.coop = phone2.connected;
+  $("coop-note").classList.toggle("hidden", !game.coop);
   $("menu").classList.add("hidden");
   $("wrap").classList.add("playing");
   game.startMission(i, level);
@@ -134,7 +162,14 @@ const stars = (n: number) => `<div class="stars">${"★".repeat(n)}${"☆".repea
 function summary(r: MissionResult) {
   const acc = r.shots ? Math.round((100 * r.hits) / r.shots) : 0;
   const hostages = r.saved || r.lost ? ` · όμηροι: σώθηκαν <b>${r.saved}</b>${r.lost ? `, χτυπήθηκαν <b>${r.lost}</b>` : ""}` : "";
-  return `${stars(r.stars)}Πόντοι αποστολής <b>${r.score}</b> · σύνολο <b>${r.total}</b><br />Ρομπότ <b>${r.kills}</b> · ευστοχία <b>${acc}%</b> · χτυπήματα που δέχτηκες <b>${r.damage}</b>${hostages}`;
+  const each =
+    r.players.length > 1
+      ? "<br />" +
+        r.players
+          .map((p, i) => `<span style="color:${PLAYER_COLORS[i]}">Π${i + 1}: <b>${p.points}</b> πόντοι · ${p.kills} ρομπότ · ευστοχία ${p.shots ? Math.round((100 * p.hits) / p.shots) : 0}%</span>`)
+          .join("<br />")
+      : "";
+  return `${stars(r.stars)}Πόντοι αποστολής <b>${r.score}</b> · σύνολο <b>${r.total}</b><br />Ρομπότ <b>${r.kills}</b> · ευστοχία <b>${acc}%</b> · χτυπήματα που δέχτηκες <b>${r.damage}</b>${hostages}${each}`;
 }
 
 game.onMissionDone = (r) => {

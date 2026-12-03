@@ -8,3 +8,7 @@ body { background: #0b1220; }
 #opts.hidden { display: none; }
 .opt-label { align-self: center; opacity: 0.8; margin-right: 4px; }
 #wrap.playing { cursor: none; }
+.coop-note { color: #ffa94d; font-weight: 700; font-size: 18px; }
+.coop-note.hidden { display: none; }
+.p2 { margin-top: 18px; padding-top: 12px; border-top: 1px solid #ffffff22; text-align: center; }
+.p2 h3 { margin: 0 0 8px; color: #ffa94d; }
