@@ -337,6 +337,17 @@ if (room) connect();
 function handleGameMsg(msg: GameToController) {
   if (msg.type === "ping") send({ type: "pong", t: msg.t, phoneT: performance.now() });
   else if (msg.type === "vibrate") navigator.vibrate?.(msg.ms);
+  else if (msg.type === "welcome" && msg.game) setGame(msg.game);
+}
+
+// ---------- Which game: the buttons differ ----------
+let game: "tennis" | "sword" = "tennis";
+function setGame(g: "tennis" | "sword") {
+  if (g === game) return;
+  game = g;
+  document.body.dataset.game = g;
+  log(g === "sword" ? "παιχνίδι: σπαθί" : "παιχνίδι: τένις");
+  document.title = g === "sword" ? "Σπαθί · κινητό" : "iTennis · Ρακέτα";
 }
 
 // ---------- Serve: tap to toss, then swing ----------
@@ -347,6 +358,11 @@ $("toss").addEventListener("pointerdown", () => {
   navigator.vibrate?.(15);
 });
 setInterval(() => {
+  if (game === "sword") {
+    const swordNames = { left: "◀ ΑΡΙΣΤΕΡΑ: κόψε ➡", center: "● ΚΕΝΤΡΟ", right: "ΔΕΞΙΑ ▶: κόψε ⬅", high: "🛡️ ΑΜΥΝΑ (ή κόψε ⬇)" };
+    $("ready").textContent = swordNames[detector.zone];
+    return;
+  }
   const names = { left: "◀ ΑΡΙΣΤΕΡΑ (backhand)", center: "● ΚΕΝΤΡΟ", right: "ΔΕΞΙΑ (forehand) ▶", high: "▲ ΨΗΛΑ (σερβίς / καρφί)" };
   $("ready").textContent = detector.overheadReady(performance.now())
     ? "⬆ Έτοιμο για σερβίς / καρφί: χτύπα προς τα κάτω!"

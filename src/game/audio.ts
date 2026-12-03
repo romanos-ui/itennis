@@ -6,9 +6,9 @@
  * unlock() from such an event (the "Ξεκίνα" button, a click on the court, any key).
  */
 export class Sfx {
-  private ctx: AudioContext | null = null;
-  private master: GainNode | null = null;
-  private noise: AudioBuffer | null = null;
+  protected ctx: AudioContext | null = null;
+  protected master: GainNode | null = null;
+  protected noise: AudioBuffer | null = null;
   private musicTimer = 0;
   private musicStep = 0;
   muted = localStorage.getItem("itennis-muted") === "1";
@@ -49,7 +49,7 @@ export class Sfx {
 
   // ------------------------------------------------------------ building blocks
 
-  private tone(freq: number, dur: number, gain: number, type: OscillatorType = "sine", at = 0, slideTo?: number) {
+  protected tone(freq: number, dur: number, gain: number, type: OscillatorType = "sine", at = 0, slideTo?: number) {
     const c = this.ctx;
     if (!c || !this.master || c.state !== "running") return;
     const t = c.currentTime + at;
@@ -65,7 +65,7 @@ export class Sfx {
     o.stop(t + dur + 0.02);
   }
 
-  private burst(dur: number, gain: number, filter: BiquadFilterType, freq: number, q = 1, at = 0) {
+  protected burst(dur: number, gain: number, filter: BiquadFilterType, freq: number, q = 1, at = 0) {
     const c = this.ctx;
     if (!c || !this.master || !this.noise || c.state !== "running") return;
     const t = c.currentTime + at;

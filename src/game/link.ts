@@ -1,7 +1,7 @@
 import Peer, { type DataConnection } from "peerjs";
 import { CONFIG } from "../config";
 import { log } from "../shared/log";
-import type { ControllerToGame, GameToController, SwingMsg } from "../shared/protocol";
+import type { ControllerToGame, GameToController, RawMsg, SwingMsg } from "../shared/protocol";
 import { peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 
@@ -30,6 +30,10 @@ export class PhoneLink {
       onStatus: (text: string, ok: boolean) => void;
       /** A friend's game screen (online match) rather than a phone connected. */
       onScreen?: () => void;
+      /** Sensor frames (the sword game draws the blade from them). */
+      onRaw?: (m: RawMsg) => void;
+      /** Which game this screen runs (told to the phone). */
+      game?: "tennis" | "sword";
     },
   ) {
     const peer = new Peer(peerIdForRoom(room), peerOptions());
@@ -41,7 +45,7 @@ export class PhoneLink {
       this.conn = c;
       c.on("open", () => {
         this.setConnected("Παίκτης 2 συνδέθηκε ✓");
-        this.send({ type: "welcome", room });
+        this.send({ type: "welcome", room, game: handlers.game ?? "tennis" });
       });
       c.on("data", (d) => this.onMessage(d as ControllerToGame));
       c.on("close", () => {
@@ -52,7 +56,10 @@ export class PhoneLink {
       });
     });
     this.relay = makeRelay(room, "game", (m) => {
-      if (!this.viaRelay()) this.setConnected("Παίκτης 2 συνδέθηκε ✓ (μέσω relay)");
+      if (!this.viaRelay()) {
+        this.setConnected("Παίκτης 2 συνδέθηκε ✓ (μέσω relay)");
+        this.relay.send({ type: "welcome", room, game: handlers.game ?? "tennis" });
+      }
       this.lastRelayMsg = performance.now();
       this.onMessage(m as ControllerToGame);
     });
@@ -112,6 +119,7 @@ export class PhoneLink {
         break;
       case "raw":
         if (!this.connected) this.setConnected("Παίκτης 2 συνδέθηκε ✓");
+        this.handlers.onRaw?.(msg);
         break;
     }
   }

@@ -22,7 +22,7 @@ $("room").textContent = room;
 
 // ---------- Controller URL + QR ----------
 function controllerUrl(forRoom = room): string {
-  const url = new URL(`controller/?room=${forRoom}`, location.href);
+  const url = new URL(`../controller/?room=${forRoom}`, location.href);
   url.search = `?room=${forRoom}`;
   // On https://localhost the phone can't reach "localhost", so use the LAN IP instead.
   if ((url.hostname === "localhost" || url.hostname === "127.0.0.1") && __LAN_IP__) {
@@ -81,7 +81,7 @@ peer.on("connection", (c) => {
     log("κινητό συνδέθηκε ✓");
     setStatus("Το κινητό συνδέθηκε ✓ Πάτα «Έναρξη» στο κινητό.", "ok");
     $("join").classList.add("connected");
-    send({ type: "welcome", room });
+    send({ type: "welcome", room, game: "tennis" });
   });
   c.on("data", (d) => onMessage(d as ControllerToGame));
   c.on("close", () => {

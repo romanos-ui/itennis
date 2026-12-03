@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="el">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>iTennis</title>
+    <link rel="stylesheet" href="../src/game/game.css" />
+  </head>
+  <body>
+    <header>
+      <h1>iTennis <small><span id="version"></span></small></h1>
+      <div id="ping" class="ping">ping: –</div>
+    </header>
+    <main>
+      <section class="card court-card">
+        <div id="stage" class="stage">
+        <button id="fs-exit" class="fs-exit" title="Έξοδος από πλήρη οθόνη">✕</button>
+        <div class="court-wrap">
+          <canvas id="court3d" width="1100" height="640"></canvas>
+          <canvas id="court" width="1100" height="640"></canvas>
+          <div id="menu" class="menu">
+            <h2 id="menu-title">Νέος αγώνας</h2>
+            <div class="opts" id="opt-mode">
+              <button data-v="cpu" class="on">🤖 Με τον υπολογιστή</button><button data-v="2p">👥 2 παίκτες</button>
+            </div>
+            <div class="opts" id="opt-diff">
+              <button data-v="easy">Εύκολο</button><button data-v="medium" class="on">Μέτριο</button><button data-v="hard">Δύσκολο</button>
+            </div>
+            <div class="opts" id="opt-sets">
+              <button data-v="1" class="on">1 σετ</button><button data-v="3">3 σετ</button>
+            </div>
+            <div class="opts" id="opt-assist" title="Πόσο τρέχει ο παίκτης μόνος του">
+              <span class="opt-label">Τρέξιμο:</span><button data-v="auto">🤖 Αυτόματο</button><button data-v="half" class="on">🤝 Μισό-μισό</button><button data-v="manual">🕹️ Μόνο εσύ</button>
+            </div>
+            <div class="opts" id="opt-powers">
+              <span class="opt-label">Σούπερ δυνάμεις:</span><button data-v="0" class="on">Όχι</button><button data-v="1">⚡ Ναι</button>
+            </div>
+            <div id="stats" class="stats-box hidden"></div>
+            <button id="play" class="play-btn">Ξεκίνα ▶</button>
+            <p class="muted">ή κάνε ένα χτύπημα με το κινητό</p>
+            <p class="help">Τρέξε με μικρές κινήσεις του κινητού (ένα βηματάκι δεξιά, αριστερά, μπρος, πίσω) ή με τον αντίχειρα στη λωρίδα (ή ← →).<br />
+              Στο «Μισό-μισό» ο παίκτης σε βοηθάει λίγο, στο «Αυτόματο» τρέχει μόνος του. Χτύπημα από κάτω προς τα πάνω = lob.<br />
+              Χτύπα τη στιγμή που η μπάλα φτάνει δίπλα σου.<br />
+              Νωρίς = η μπάλα πάει αριστερά, αργά = δεξιά (στο forehand). Ψηλή μπάλα + χτύπημα από ψηλά = καρφί.<br />
+              Χωρίς κινητό: F forehand · B backhand · U lob · S από ψηλά · Space πέτα την μπάλα · διπλό κλικ: πλήρης οθόνη</p>
+          </div>
+          <div id="remote-wait" class="menu hidden">
+            <h2>Αγώνας με φίλο</h2>
+            <p id="remote-wait-text">Περιμένω τον φίλο σου να ξεκινήσει τον αγώνα…</p>
+            <div id="remote-status" class="status">Σύνδεση…</div>
+            <p class="help">Σκάναρε το QR κάτω αριστερά με το κινητό σου και πάτα «Έναρξη» και «Calibrate».<br />
+              Εσύ είσαι ο Παίκτης 2 (κόκκινος) και βλέπεις το γήπεδο από τη δική σου πλευρά.</p>
+          </div>
+        </div>
+        </div>
+        <div class="toolbar">
+          <button id="fullscreen">⛶ Πλήρης οθόνη</button>
+          <button id="copy-report">📋 Αντιγραφή αναφοράς για τον Claude</button>
+          <button id="mute">🔊 Ήχος</button>
+          <button id="gfx">🧊 3D</button>
+          <span id="sound-hint" class="muted"></span>
+          <span id="copy-msg" class="muted"></span>
+        </div>
+        <textarea id="report-text" class="hidden" readonly></textarea>
+      </section>
+      <section id="join" class="card">
+        <h2>Σκάναρε με το κινητό</h2>
+        <canvas id="qr"></canvas>
+        <div class="room">Κωδικός: <b id="room">…</b></div>
+        <a id="url" class="url" target="_blank"></a>
+        <div id="status" class="status">Σύνδεση με τον server σηματοδότησης…</div>
+        <pre id="log" class="log"></pre>
+      </section>
+      <section id="p2" class="card p2">
+        <h2>Παίκτης 2</h2>
+        <p class="muted">Δεύτερο κινητό στην ίδια οθόνη:</p>
+        <canvas id="qr2"></canvas>
+        <p class="muted">ή φίλος από τον δικό του υπολογιστή: στείλε του αυτό το link</p>
+        <div class="friend"><input id="friend-link" readonly /><button id="copy-friend">📋 Αντιγραφή</button></div>
+        <div id="p2-status" class="status">Περιμένω τον Παίκτη 2…</div>
+        <p class="muted small">Χωρίς κινητό: J forehand · K backhand · L από ψηλά · Enter μπάλα</p>
+      </section>
+      <section id="racket-card" class="card play hidden">
+        <div id="swing-banner" class="swing-banner"><b>Κούνα το κινητό σαν ρακέτα</b><span>χωρίς κινητό: F / B / S (κράτα πατημένο για δύναμη) · D: debug</span></div>
+        <canvas id="racket" width="700" height="460"></canvas>
+      </section>
+      <section id="debug" class="card data hidden">
+        <h2>Δεδομένα αισθητήρων <span id="device" class="muted"></span></h2>
+        <table>
+          <thead><tr><th></th><th>x / α</th><th>y / β</th><th>z / γ</th></tr></thead>
+          <tbody>
+            <tr><th>rotationRate (°/s)</th><td id="rr-a"></td><td id="rr-b"></td><td id="rr-g"></td></tr>
+            <tr><th>acceleration (m/s²)</th><td id="acc-x"></td><td id="acc-y"></td><td id="acc-z"></td></tr>
+            <tr><th>με βαρύτητα (m/s²)</th><td id="accg-x"></td><td id="accg-y"></td><td id="accg-z"></td></tr>
+            <tr><th>orientation (°)</th><td id="ori-a"></td><td id="ori-b"></td><td id="ori-g"></td></tr>
+            <tr><th>calibration (°)</th><td id="cal-a"></td><td id="cal-b"></td><td id="cal-g"></td></tr>
+          </tbody>
+        </table>
+        <div class="stats">
+          <span>μέγεθος rotationRate: <b id="rr-mag">–</b> °/s</span>
+          <span>αισθητήρας: <b id="motion-hz">–</b> Hz</span>
+          <span>λήψη: <b id="recv-hz">–</b> Hz</span>
+        </div>
+        <canvas id="graph" width="900" height="220"></canvas>
+        <div class="legend"><i class="l-a"></i>α <i class="l-b"></i>β <i class="l-g"></i>γ <i class="l-m"></i>μέγεθος</div>
+      </section>
+    </main>
+    <script type="module" src="../src/game/main.ts"></script>
+  </body>
+</html>

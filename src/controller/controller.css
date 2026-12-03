@@ -43,3 +43,6 @@ button.toss { background: #ffb347; padding: 22px; font-size: 22px; }
 .body-wrap[hidden] { display: none; }
 .body-toggle { font: inherit; font-size: 16px; padding: 10px 14px; border-radius: 10px; border: 0; background: #fff; color: #0f3d2e; }
 .body-ind { min-width: 9em; font-size: 18px; font-weight: 700; color: #d7f34a; }
+
+/* Sword game: no toss button, no running controls; show the sword hints instead. */
+body[data-game="sword"] #toss, body[data-game="sword"] #pad-wrap, body[data-game="sword"] #body-wrap { display: none !important; }
