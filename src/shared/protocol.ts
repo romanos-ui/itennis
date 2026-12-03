@@ -89,11 +89,26 @@ export interface MoveMsg {
   y?: number;
 }
 
-export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg | TossMsg | MoveMsg;
+/** Shooter: the trigger on the phone. right / elev = where the phone pointed (deg), like RawMsg.zone. */
+export interface FireMsg {
+  type: "fire";
+  t: number;
+  right: number;
+  elev: number;
+}
+
+/** Shooter: reload (flick of the phone or the button). */
+export interface ReloadMsg {
+  type: "reload";
+}
+
+export type GameKind = "tennis" | "sword" | "shooter";
+
+export type ControllerToGame = HelloMsg | RawMsg | CalibrateMsg | PongMsg | SwingMsg | TossMsg | MoveMsg | FireMsg | ReloadMsg;
 export type GameToController =
   | PingMsg
   /** game: which game the screen runs, so the phone shows the right buttons. */
-  | { type: "welcome"; room: string; game?: "tennis" | "sword" }
+  | { type: "welcome"; room: string; game?: GameKind }
   /** Online match: the host's game state, for the friend's screen (see Snapshot in game/tennis.ts). */
   | { type: "state"; s: unknown }
   /** Ask the phone to vibrate, e.g. when the ball is actually hit (Android only). */

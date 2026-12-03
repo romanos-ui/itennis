@@ -1,7 +1,7 @@
 import Peer, { type DataConnection } from "peerjs";
 import { CONFIG, VERSION } from "../config";
 import { log, watchIce } from "../shared/log";
-import type { CalibrateMsg, ControllerToGame, GameToController, RawMsg, SwingMsg, Vec3 } from "../shared/protocol";
+import type { CalibrateMsg, ControllerToGame, GameKind, GameToController, RawMsg, SwingMsg, Vec3 } from "../shared/protocol";
 import { normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 import { SwingDetector } from "./swing";
@@ -63,7 +63,8 @@ function onMotion(e: DeviceMotionEvent) {
   const rot = state.rotationRate;
   body.update(now, state.acceleration, state.orientation, Math.hypot(rot.alpha, rot.beta, rot.gamma), gSign);
   const ev = detector.update({ t: now, rate: state.rotationRate, orientation: state.orientation, up: gravityUp(e) });
-  if (ev) onSwing(ev);
+  if (game === "shooter") checkFlick(now, Math.hypot(rot.alpha, rot.beta, rot.gamma));
+  else if (ev) onSwing(ev);
 }
 
 // ---------- Swing / serve detection ----------
@@ -303,7 +304,8 @@ startBtn.addEventListener("click", async () => {
   log("άδεια αισθητήρων OK");
   window.addEventListener("devicemotion", onMotion);
   window.addEventListener("deviceorientation", onOrientation);
-  lockLandscape();
+  // The gun is held like a TV remote: stay in portrait for it.
+  if (game !== "shooter") lockLandscape();
   keepAwake();
   if (!peer) connect();
   startStreaming();
@@ -313,8 +315,12 @@ startBtn.addEventListener("click", async () => {
   $("toss").hidden = false;
   $("pad-wrap").hidden = false;
   $("body-wrap").hidden = false;
+  $("gun-wrap").hidden = false;
   live.hidden = false;
-  hint.textContent = "Κράτα το κινητό σαν ρακέτα, σε ουδέτερη θέση, και πάτα «Calibrate».";
+  hint.textContent =
+    game === "shooter"
+      ? "Σημάδεψε το κέντρο της οθόνης και πάτα «🎯 Κέντρο». Πάτα ξανά όποτε το σημάδι φεύγει."
+      : "Κράτα το κινητό σαν ρακέτα, σε ουδέτερη θέση, και πάτα «Calibrate».";
 
   setTimeout(() => {
     log(state.gotMotion ? `αισθητήρες OK (${state.motionHz} Hz)` : "κανένα δεδομένο κίνησης");
@@ -341,14 +347,48 @@ function handleGameMsg(msg: GameToController) {
 }
 
 // ---------- Which game: the buttons differ ----------
-let game: "tennis" | "sword" = "tennis";
-function setGame(g: "tennis" | "sword") {
+let game: GameKind = "tennis";
+function setGame(g: GameKind) {
   if (g === game) return;
   game = g;
   document.body.dataset.game = g;
-  log(g === "sword" ? "παιχνίδι: σπαθί" : "παιχνίδι: τένις");
-  document.title = g === "sword" ? "Σπαθί · κινητό" : "iTennis · Ρακέτα";
+  log(g === "sword" ? "παιχνίδι: σπαθί" : g === "shooter" ? "παιχνίδι: όπλο" : "παιχνίδι: τένις");
+  document.title = g === "sword" ? "Σπαθί · κινητό" : g === "shooter" ? "Όπλο · κινητό" : "iTennis · Ρακέτα";
+  if (g === "shooter") {
+    calBtn.textContent = "🎯 Κέντρο";
+    if (calBtn.hidden) hint.textContent = "Πάτα «Έναρξη» και μετά κράτα το κινητό σαν τηλεκοντρόλ, με την πάνω άκρη προς την οθόνη.";
+  }
 }
+
+// ---------- Shooter: trigger, reload, flick ----------
+let lastFireAt = -Infinity;
+let flickUntil = 0;
+function fire() {
+  const t = performance.now();
+  lastFireAt = t;
+  send({ type: "fire", t, right: Math.round(detector.right * 10) / 10, elev: Math.round(detector.elev * 10) / 10 });
+  navigator.vibrate?.(25);
+}
+function reload() {
+  send({ type: "reload" });
+  navigator.vibrate?.([30, 60, 30]);
+}
+/** A quick flick of the wrist (fast spin) reloads, like snapping a new clip in. */
+function checkFlick(t: number, rate: number) {
+  if (rate < CONFIG.shooter.flickRate || t < flickUntil || t - lastFireAt < 250) return;
+  flickUntil = t + CONFIG.shooter.flickCooldownMs;
+  reload();
+}
+$("fire").addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  fire();
+  $("fire").classList.add("down");
+});
+for (const ev of ["pointerup", "pointercancel", "pointerleave"]) $("fire").addEventListener(ev, () => $("fire").classList.remove("down"));
+$("reload").addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  reload();
+});
 
 // ---------- Serve: tap to toss, then swing ----------
 $("toss").addEventListener("pointerdown", () => {
@@ -358,6 +398,11 @@ $("toss").addEventListener("pointerdown", () => {
   navigator.vibrate?.(15);
 });
 setInterval(() => {
+  if (game === "shooter") {
+    const r = Math.round(detector.right), el = Math.round(detector.elev);
+    $("ready").textContent = `στόχευση: ${r >= 0 ? "δεξιά" : "αριστερά"} ${Math.abs(r)}° · ${el >= 0 ? "πάνω" : "κάτω"} ${Math.abs(el)}°`;
+    return;
+  }
   if (game === "sword") {
     const swordNames = { left: "◀ ΑΡΙΣΤΕΡΑ: κόψε ➡", center: "● ΚΕΝΤΡΟ", right: "ΔΕΞΙΑ ▶: κόψε ⬅", high: "🛡️ ΑΜΥΝΑ (ή κόψε ⬇)" };
     $("ready").textContent = swordNames[detector.zone];

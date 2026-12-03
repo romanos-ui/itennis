@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="el">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Επιχείρηση Φάρος</title>
+    <link rel="stylesheet" href="../src/game/game.css" />
+    <link rel="stylesheet" href="../src/sword/sword.css" />
+    <link rel="stylesheet" href="../src/shooter/shooter.css" />
+  </head>
+  <body>
+    <header>
+      <h1><a href="../" class="home" title="Όλα τα παιχνίδια">←</a> 🎯 Επιχείρηση Φάρος <small id="version"></small></h1>
+      <div id="ping" class="ping">ping: –</div>
+    </header>
+    <main>
+      <section class="card court-card">
+        <div id="stage" class="stage">
+          <button id="fs-exit" class="fs-exit" title="Έξοδος από πλήρη οθόνη">✕</button>
+          <div class="court-wrap" id="wrap">
+            <canvas id="world" width="1100" height="640"></canvas>
+            <canvas id="hud" width="1100" height="640"></canvas>
+            <div id="menu" class="menu">
+              <h2 id="menu-title">🎯 Επιχείρηση Φάρος</h2>
+              <div id="story" class="story"></div>
+              <div id="result" class="result hidden"></div>
+              <div id="opts">
+                <div class="opts" id="opt-level">
+                  <button data-v="easy">Εύκολο</button><button data-v="normal" class="on">Κανονικό</button><button data-v="hard">Δύσκολο</button>
+                </div>
+                <div class="opts" id="opt-aim">
+                  <span class="opt-label">Στόχευση:</span>
+                  <button data-v="18">Μικρή κίνηση</button><button data-v="26" class="on">Κανονική</button><button data-v="36">Μεγάλη κίνηση</button>
+                </div>
+              </div>
+              <button id="play" class="play-btn">Ξεκίνα ▶</button>
+              <p class="muted" id="menu-hint">ή πάτα ΠΥΡ στο κινητό</p>
+              <p class="help" id="help">Κράτα το κινητό σαν τηλεκοντρόλ, με την πάνω άκρη προς την οθόνη. Στρίψε το για να σημαδέψεις,
+                πάτα το κόκκινο <b>ΠΥΡ</b> για να πυροβολήσεις και <b>τίναξε</b> το κινητό (ή πάτα «Γέμισμα») για να γεμίσεις.
+                «🎯 Κέντρο» στο κινητό ξαναφέρνει το σημάδι στη μέση.<br />
+                Χωρίς κινητό: σημάδεψε με το ποντίκι, κλικ = πυρ, R ή δεξί κλικ = γέμισμα · διπλό κλικ έξω από το παιχνίδι: πλήρης οθόνη (ή το κουμπί)</p>
+            </div>
+          </div>
+        </div>
+        <div class="toolbar">
+          <button id="fullscreen">⛶ Πλήρης οθόνη</button>
+          <button id="mute">🔊 Ήχος</button>
+          <span id="sound-hint" class="muted"></span>
+        </div>
+      </section>
+      <section id="join" class="card">
+        <h2>Σκάναρε με το κινητό</h2>
+        <canvas id="qr"></canvas>
+        <div class="room">Κωδικός: <b id="room">…</b></div>
+        <a id="url" class="url" target="_blank"></a>
+        <div id="status" class="status">Σύνδεση…</div>
+        <p class="muted">Στο κινητό: «Έναρξη», σημάδεψε το κέντρο της οθόνης και πάτα «🎯 Κέντρο».</p>
+        <pre id="log" class="log"></pre>
+      </section>
+    </main>
+    <script type="module" src="../src/shooter/main.ts"></script>
+  </body>
+</html>

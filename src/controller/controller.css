@@ -46,3 +46,18 @@ button.toss { background: #ffb347; padding: 22px; font-size: 22px; }
 
 /* Sword game: no toss button, no running controls; show the sword hints instead. */
 body[data-game="sword"] #toss, body[data-game="sword"] #pad-wrap, body[data-game="sword"] #body-wrap { display: none !important; }
+
+/* Shooter: big trigger + reload, no tennis controls. */
+.gun-wrap { display: flex; flex-direction: column; gap: 12px; align-items: center; width: min(92vw, 520px); }
+.gun-wrap[hidden], body:not([data-game="shooter"]) .gun-wrap { display: none !important; }
+body[data-game="shooter"] #toss, body[data-game="shooter"] #pad-wrap, body[data-game="shooter"] #body-wrap { display: none !important; }
+body[data-game="shooter"] { background: #1b1f27; }
+button.fire {
+  width: 100%; height: min(42vh, 300px); border: 0; border-radius: 26px; background: radial-gradient(circle at 50% 40%, #ff6b6b, #b91c1c);
+  color: #fff; font-size: 64px; font-weight: 800; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  box-shadow: 0 8px 0 #6b0f0f; touch-action: none;
+}
+button.fire span { font-size: 34px; letter-spacing: 4px; }
+button.fire.down { transform: translateY(6px); box-shadow: 0 2px 0 #6b0f0f; }
+button.reload { width: 100%; padding: 16px; font-size: 22px; font-weight: 700; border: 0; border-radius: 16px; background: #ffd43b; color: #222; touch-action: none; }
+button.reload small { font-size: 14px; font-weight: 400; }

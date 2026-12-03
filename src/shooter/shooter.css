@@ -1,0 +1,10 @@
+body { background: #0b1220; }
+.menu { background: rgba(6, 12, 26, 0.8); padding: 20px; }
+.story { max-width: 760px; font-size: 18px; line-height: 1.55; text-align: left; }
+.story p { margin: 0 0 10px; }
+.story:empty { display: none; }
+.stars { font-size: 40px; letter-spacing: 6px; }
+#opts { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+#opts.hidden { display: none; }
+.opt-label { align-self: center; opacity: 0.8; margin-right: 4px; }
+#wrap.playing { cursor: none; }

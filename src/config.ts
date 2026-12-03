@@ -1,8 +1,14 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "5.0";
+export const VERSION = "6.0";
 
 export const CONFIG = {
+  /** Shooter game (phone = gun). */
+  shooter: {
+    /** A spin faster than this (deg/s) is a "flick" = reload. */
+    flickRate: 520,
+    flickCooldownMs: 900,
+  },
   /** Prefix for PeerJS ids, so our rooms don't collide with other apps on the public broker. */
   peerPrefix: "itennis-v1-",
   /** Room code length and alphabet (no 0/O/1/I to avoid confusion when typed by hand). */

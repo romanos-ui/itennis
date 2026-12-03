@@ -1,7 +1,7 @@
 import Peer, { type DataConnection } from "peerjs";
 import { CONFIG } from "../config";
 import { log } from "../shared/log";
-import type { ControllerToGame, GameToController, RawMsg, SwingMsg } from "../shared/protocol";
+import type { ControllerToGame, FireMsg, GameKind, GameToController, RawMsg, SwingMsg } from "../shared/protocol";
 import { peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 
@@ -32,8 +32,12 @@ export class PhoneLink {
       onScreen?: () => void;
       /** Sensor frames (the sword game draws the blade from them). */
       onRaw?: (m: RawMsg) => void;
+      /** Shooter: trigger, reload, re-centre the aim. */
+      onFire?: (m: FireMsg) => void;
+      onReload?: () => void;
+      onCalibrate?: () => void;
       /** Which game this screen runs (told to the phone). */
-      game?: "tennis" | "sword";
+      game?: GameKind;
     },
   ) {
     const peer = new Peer(peerIdForRoom(room), peerOptions());
@@ -120,6 +124,15 @@ export class PhoneLink {
       case "raw":
         if (!this.connected) this.setConnected("Παίκτης 2 συνδέθηκε ✓");
         this.handlers.onRaw?.(msg);
+        break;
+      case "fire":
+        this.handlers.onFire?.(msg);
+        break;
+      case "reload":
+        this.handlers.onReload?.();
+        break;
+      case "calibrate":
+        this.handlers.onCalibrate?.();
         break;
     }
   }

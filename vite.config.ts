@@ -34,6 +34,7 @@ export default defineConfig({
         hub: resolve(import.meta.dirname, "index.html"),
         tennis: resolve(import.meta.dirname, "tennis/index.html"),
         sword: resolve(import.meta.dirname, "sword/index.html"),
+        shooter: resolve(import.meta.dirname, "shooter/index.html"),
         controller: resolve(import.meta.dirname, "controller/index.html"),
       },
     },
