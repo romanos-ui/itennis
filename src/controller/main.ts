@@ -6,6 +6,7 @@ import { normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 import { SwingDetector } from "./swing";
 import { BodyMove } from "./body";
+import { GunAim } from "./aim";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const startBtn = $<HTMLButtonElement>("start");
@@ -107,8 +108,10 @@ function onSwing(ev: SwingMsg) {
   el.classList.add("flash");
 }
 
+const gunAim = new GunAim();
 function onOrientation(e: DeviceOrientationEvent) {
   state.orientation = { alpha: e.alpha ?? 0, beta: e.beta ?? 0, gamma: e.gamma ?? 0 };
+  gunAim.update(state.orientation.alpha, state.orientation.beta, performance.now());
 }
 
 setInterval(() => {
@@ -267,7 +270,11 @@ function startStreaming() {
       acceleration: state.acceleration,
       accelerationIncludingGravity: state.accelerationIncludingGravity,
       orientation: state.orientation,
-      zone: { zone: detector.zone, right: Math.round(detector.right), elev: Math.round(detector.elev) },
+      zone:
+        game === "shooter"
+          ? // The gun: smoothed, to 0.1° (whole degrees made the crosshair jump in steps).
+            { zone: detector.zone, right: Math.round(gunAim.right * 10) / 10, elev: Math.round(gunAim.elev * 10) / 10 }
+          : { zone: detector.zone, right: Math.round(detector.right), elev: Math.round(detector.elev) },
       motionInterval: state.motionInterval,
       motionHz: state.motionHz,
     };
@@ -331,6 +338,7 @@ startBtn.addEventListener("click", async () => {
 calBtn.addEventListener("click", () => {
   const msg: CalibrateMsg = { type: "calibrate", orientation: { ...state.orientation } };
   detector.setCalibration(state.orientation);
+  gunAim.center();
   body.calibrate(state.orientation);
   send(msg);
   navigator.vibrate?.(40);
@@ -366,7 +374,8 @@ let flickUntil = 0;
 function fire() {
   const t = performance.now();
   lastFireAt = t;
-  send({ type: "fire", t, right: Math.round(detector.right * 10) / 10, elev: Math.round(detector.elev * 10) / 10 });
+  const a = gunAim.before(t, CONFIG.shooter.fireLookbackMs);
+  send({ type: "fire", t, right: Math.round(a.right * 10) / 10, elev: Math.round(a.elev * 10) / 10 });
   navigator.vibrate?.(25);
 }
 function reload() {
@@ -399,7 +408,7 @@ $("toss").addEventListener("pointerdown", () => {
 });
 setInterval(() => {
   if (game === "shooter") {
-    const r = Math.round(detector.right), el = Math.round(detector.elev);
+    const r = Math.round(gunAim.right), el = Math.round(gunAim.elev);
     $("ready").textContent = `στόχευση: ${r >= 0 ? "δεξιά" : "αριστερά"} ${Math.abs(r)}° · ${el >= 0 ? "πάνω" : "κάτω"} ${Math.abs(el)}°`;
     return;
   }
