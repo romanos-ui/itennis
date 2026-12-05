@@ -92,6 +92,15 @@ export class PhoneLink {
     else this.relay.send(msg);
   }
 
+  /** Phone → screen delay of sensor frames (ms, median of the last ones), NaN if unknown. */
+  get uplink() {
+    const u = [...this.uplinks].sort((a, b) => a - b);
+    return u.length ? u[Math.floor(u.length / 2)] : NaN;
+  }
+  private uplinks: number[] = [];
+  /** Sensor rate the phone reports (Hz). */
+  motionHz = 0;
+
   private toGameTime(phoneT: number) {
     return this.clockOffset == null ? performance.now() : phoneT - this.clockOffset;
   }
@@ -123,6 +132,11 @@ export class PhoneLink {
         break;
       case "raw":
         if (!this.connected) this.setConnected("Παίκτης 2 συνδέθηκε ✓");
+        if (this.clockOffset != null) {
+          this.uplinks.push(performance.now() - (msg.t - this.clockOffset));
+          if (this.uplinks.length > 120) this.uplinks.shift();
+        }
+        this.motionHz = msg.motionHz;
         this.handlers.onRaw?.(msg);
         break;
       case "fire":

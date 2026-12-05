@@ -1,6 +1,6 @@
 // All tunable values live here.
 /** Shown on both pages, so we can tell which build is live. */
-export const VERSION = "6.8";
+export const VERSION = "6.9";
 
 export const CONFIG = {
   /** Shooter game (phone = gun). */
