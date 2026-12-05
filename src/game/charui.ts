@@ -7,6 +7,7 @@ import {
   allLooks, deleteLook, drawAvatar, getLook, isPreset, loadSelection, newLook, saveLook, saveSelection, type Look,
 } from "./characters";
 import { CharacterPreview } from "./court3d";
+import { deleteModelFile, forgetModelUrl, putModelFile } from "./models";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -186,6 +187,56 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
   choices("Γυαλιά", "glasses" as keyof Look, [["false", "Όχι"], ["true", "Ναι"]]);
   choices("Γυαλιά ηλίου", "sunglasses" as keyof Look, [["false", "Όχι"], ["true", "Ναι"]]);
   choices("Κολιέ", "necklace" as keyof Look, [["false", "Όχι"], ["true", "Ναι"]]);
+  // 3D model from a file (e.g. Tripo export), kept in this browser.
+  {
+    const box = document.createElement("div");
+    box.className = "choices";
+    const file = document.createElement("input");
+    file.type = "file";
+    file.accept = ".glb,.gltf,model/gltf-binary";
+    file.style.display = "none";
+    const pick = document.createElement("button");
+    pick.textContent = "📂 Φόρτωσε αρχείο GLB";
+    pick.addEventListener("click", () => file.click());
+    const turn = document.createElement("button");
+    turn.textContent = "↻ Γύρνα το";
+    turn.title = "Αν το μοντέλο κοιτάει ανάποδα";
+    turn.addEventListener("click", () => {
+      editing!.modelTurn = ((editing!.modelTurn ?? 0) + 90) % 360;
+      changed();
+    });
+    const remove = document.createElement("button");
+    remove.textContent = "✕ Χωρίς μοντέλο";
+    remove.addEventListener("click", () => {
+      editing!.model = undefined;
+      changed();
+    });
+    const info = document.createElement("small");
+    file.addEventListener("change", async () => {
+      const f = file.files?.[0];
+      if (!f || !editing) return;
+      info.textContent = "Αποθήκευση…";
+      const key = `${editing.id}-${Date.now().toString(36)}`;
+      try {
+        await putModelFile(key, f);
+      } catch {
+        info.textContent = "Δεν αποθηκεύτηκε (πολύ μεγάλο;)";
+        return;
+      }
+      editing.model = `idb:${key}`;
+      forgetModelUrl(editing.model);
+      file.value = "";
+      changed();
+    });
+    box.append(file, pick, turn, remove, info);
+    refresh.push(() => {
+      const m = editing!.model;
+      info.textContent = m ? (m.startsWith("idb:") ? "✓ μοντέλο από αρχείο" : "✓ μοντέλο του παιχνιδιού") : "χωρίς (απλός παίκτης)";
+      turn.classList.toggle("hidden", !m);
+      remove.classList.toggle("hidden", !m);
+    });
+    row("3D μοντέλο", box);
+  }
   slider("Ύψος", "height", 0.88, 1.12, "κοντός", "ψηλός");
   slider("Σωματότυπος", "build", 0.82, 1.3, "λεπτός", "γεροδεμένος");
 
@@ -235,6 +286,8 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
   });
   $("ed-delete").addEventListener("click", () => {
     if (!editing) return;
+    const saved = allLooks().find((x) => x.id === editing!.id);
+    if (saved?.model?.startsWith("idb:")) deleteModelFile(saved.model.slice(4)).catch(() => {});
     deleteLook(editing.id);
     if (!isPreset(editing.id)) sel = sel.map((id, i) => (id === editing!.id ? (i === 0 ? "p1" : "cpu") : id)) as [string, string];
     saveSelection(sel);

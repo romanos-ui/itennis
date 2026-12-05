@@ -32,6 +32,10 @@ export interface Look {
   height: number;
   /** 0.85 … 1.3: how broad. */
   build: number;
+  /** Optional 3D model (GLB) that replaces the built-in figure: a site URL or "idb:<key>" (see models.ts). */
+  model?: string;
+  /** Extra turn of the 3D model in degrees, if it faces the wrong way. */
+  modelTurn?: number;
 }
 
 export const SKINS = ["#f6d7c3", "#eec1a0", "#e0b48a", "#c98e62", "#a86b45", "#7a4a2c", "#4f2f1d"];

@@ -1,5 +1,7 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { PRESETS, type Look } from "./characters";
+import { modelUrl } from "./models";
 
 /**
  * Step 5: the match drawn in 3D with Three.js. The game logic (tennis.ts) is unchanged; every
@@ -39,7 +41,7 @@ export class Court3D {
   private trailMat!: THREE.MeshBasicMaterial;
   private orb!: THREE.Mesh;
   private trail: THREE.Mesh[] = [];
-  private players: PlayerModel[];
+  private players: Player3D[];
   private camX = 0;
   private sun!: THREE.DirectionalLight;
   private frames = 0;
@@ -108,7 +110,7 @@ export class Court3D {
       s.add(m);
     }
 
-    this.players = [new PlayerModel(PRESETS[0]), new PlayerModel(PRESETS[1])];
+    this.players = [makePlayer(PRESETS[0]), makePlayer(PRESETS[1])];
     for (const p of this.players) s.add(p.group);
   }
 
@@ -122,7 +124,7 @@ export class Court3D {
     this.players.forEach((p, i) => {
       this.scene.remove(p.group);
       p.dispose();
-      this.players[i] = new PlayerModel(looks[i]);
+      this.players[i] = makePlayer(looks[i]);
       this.scene.add(this.players[i].group);
     });
   }
@@ -333,12 +335,29 @@ export class Court3D {
 }
 
 /** A simple low-poly tennis player with an animated racket arm, dressed as a character (characters.ts). */
-export class PlayerModel {
+export interface Player3D {
+  group: THREE.Group;
+  /** How tall it is, as a factor of a normal player (for the camera of the preview). */
+  readonly height: number;
+  update(p: PlayerPose, facing: number): void;
+  dispose(): void;
+}
+
+export interface PlayerPose { x: number; y: number; swingAge: number; swingSide: string; scale?: number; frozen?: boolean }
+
+/** A procedural player, or a loaded 3D model (GLB) when the character has one. */
+export function makePlayer(look: Look): Player3D {
+  return look.model ? new GltfPlayer(look) : new PlayerModel(look);
+}
+
+export class PlayerModel implements Player3D {
   group = new THREE.Group();
+  readonly height: number;
   private arm = new THREE.Group();
   private body = new THREE.Group();
 
   constructor(look: Look) {
+    this.height = look.height;
     const mat = (color: string, roughness = 0.8) => new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness });
     const skin = mat(look.skin);
     const shirtM = look.pattern && look.pattern !== "none"
@@ -483,7 +502,7 @@ export class PlayerModel {
   /** facing: 0 = looks towards the far side (Player 1), π = towards Player 1 (Player 2). */
   private frozen = false;
 
-  update(p: { x: number; y: number; swingAge: number; swingSide: string; scale?: number; frozen?: boolean }, facing: number) {
+  update(p: PlayerPose, facing: number) {
     this.group.position.copy(toThree(p.x, p.y, 0));
     this.group.rotation.y = facing;
     this.group.scale.setScalar(p.scale ?? 1);
@@ -517,6 +536,216 @@ export class PlayerModel {
     }
     this.arm.rotation.set(rx, ry, rz, "YXZ");
     this.body.rotation.y = twist * 0.6;
+  }
+}
+
+/** Racket angles for a swing, shared by both kinds of player. */
+function swingPose(p: PlayerPose) {
+  const t = p.swingAge;
+  const k = Math.min(1, Math.max(0, t / 0.3));
+  const ease = 1 - (1 - k) ** 3;
+  let ry = -0.4, rx = -0.5, rz = 0.2, twist = 0;
+  if (t < 0.45) {
+    if (p.swingSide === "forehand") {
+      ry = 1.6 - ease * 3.2;
+      rx = -1.2;
+      twist = 0.5 - ease;
+    } else if (p.swingSide === "backhand") {
+      ry = -2.2 + ease * 3.0;
+      rx = -1.2;
+      twist = -0.6 + ease;
+    } else {
+      rx = -3.0 + ease * 2.6;
+      ry = 0;
+      rz = 0.1;
+    }
+  }
+  return { rx, ry, rz, twist };
+}
+
+function racketMesh() {
+  const g = new THREE.Group();
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 8), new THREE.MeshStandardMaterial({ color: 0x222222 }));
+  handle.position.set(0, -0.08, -0.1);
+  handle.rotation.x = Math.PI / 2.4;
+  const frame = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.015, 8, 24), new THREE.MeshStandardMaterial({ color: 0xd7f34a, metalness: 0.3, roughness: 0.4 }));
+  frame.scale.set(1, 1.3, 1);
+  frame.position.set(0, -0.2, -0.38);
+  frame.rotation.x = Math.PI / 2.4;
+  const strings = new THREE.Mesh(
+    new THREE.CircleGeometry(0.145, 20),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, side: THREE.DoubleSide }),
+  );
+  strings.scale.set(1, 1.3, 1);
+  strings.position.copy(frame.position);
+  strings.rotation.copy(frame.rotation);
+  g.add(handle, frame, strings);
+  return g;
+}
+
+const gltfLoader = new GLTFLoader();
+
+/**
+ * A player from a GLB file (e.g. made with Tripo: image → 3D → rig → animations idle / run / slash).
+ * Until the file has loaded (or if it fails) the procedural player stands in.
+ * Clips are picked by name: idle, run (or walk), and slash / attack / swing for the racket stroke.
+ */
+export class GltfPlayer implements Player3D {
+  group = new THREE.Group();
+  readonly height: number;
+  private stand: PlayerModel;
+  private inner = new THREE.Group();
+  private mixer: THREE.AnimationMixer | null = null;
+  private clips: { idle?: THREE.AnimationAction; run?: THREE.AnimationAction; swing?: THREE.AnimationAction } = {};
+  private current: THREE.AnimationAction | undefined;
+  private hand: THREE.Object3D | null = null;
+  private racket = racketMesh();
+  private last = performance.now();
+  private lastPos = new THREE.Vector3();
+  private speed = 0;
+  private lastSwingAge = 9;
+  private frozen = false;
+  private disposed = false;
+  private loaded = false;
+
+  constructor(private look: Look) {
+    this.height = look.height;
+    this.stand = new PlayerModel(look);
+    this.group.add(this.stand.group);
+    this.load();
+  }
+
+  private async load() {
+    const url = await modelUrl(this.look.model!);
+    if (!url || this.disposed) return;
+    let gltf;
+    try {
+      gltf = await gltfLoader.loadAsync(url);
+    } catch (e) {
+      console.warn("3D model failed to load", this.look.model, e);
+      return;
+    }
+    if (this.disposed) return;
+    const root = gltf.scene;
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.castShadow = true;
+        m.frustumCulled = false; // skinned meshes move outside their bind-pose box
+      }
+    });
+    // Feet on the ground, centred, about 1.8 m tall (times the character's height).
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const k = (1.8 * this.look.height) / Math.max(0.01, size.y);
+    root.scale.multiplyScalar(k);
+    root.position.set(-((box.min.x + box.max.x) / 2) * k, -box.min.y * k, -((box.min.z + box.max.z) / 2) * k);
+    // glTF models look towards +z; our players look towards -z.
+    this.inner.rotation.y = Math.PI + ((this.look.modelTurn ?? 0) * Math.PI) / 180;
+    this.inner.add(root);
+
+    if (gltf.animations.length) {
+      this.mixer = new THREE.AnimationMixer(root);
+      const find = (re: RegExp) => gltf.animations.find((c) => re.test(c.name));
+      const idle = find(/idle|stand|breath/i);
+      const run = find(/run|jog|sprint/i) ?? find(/walk/i);
+      const swing = find(/slash|attack|swing|hit|strike|punch|shoot/i);
+      if (idle) this.clips.idle = this.mixer.clipAction(idle);
+      if (run) this.clips.run = this.mixer.clipAction(run);
+      if (swing) {
+        const a = this.mixer.clipAction(swing);
+        a.setLoop(THREE.LoopOnce, 1);
+        a.clampWhenFinished = true;
+        this.clips.swing = a;
+      }
+      this.clips.idle ??= this.mixer.clipAction(gltf.animations[0]);
+    }
+    // Right hand bone, to hold the racket.
+    const names: THREE.Object3D[] = [];
+    root.traverse((o) => names.push(o));
+    this.hand =
+      names.find((o) => /right_?hand$|hand_?r$|r_?hand$|righthand$/i.test(o.name)) ??
+      names.find((o) => /right.*hand|hand.*right|hand_r|r_hand/i.test(o.name)) ??
+      null;
+    if (this.hand) this.inner.add(this.racket);
+
+    this.group.remove(this.stand.group);
+    this.stand.dispose();
+    this.group.add(this.inner);
+    this.loaded = true;
+    this.frozen = false;
+    this.play(this.clips.idle);
+  }
+
+  private play(a: THREE.AnimationAction | undefined, fade = 0.2) {
+    if (!a || a === this.current) return;
+    a.reset().fadeIn(fade).play();
+    this.current?.fadeOut(fade);
+    this.current = a;
+  }
+
+  update(p: PlayerPose, facing: number) {
+    if (!this.loaded) {
+      this.stand.update(p, facing);
+      return;
+    }
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.last) / 1000);
+    this.last = now;
+    this.group.position.copy(toThree(p.x, p.y, 0));
+    this.group.rotation.y = facing;
+    this.group.scale.setScalar(p.scale ?? 1);
+    const moved = this.group.position.distanceTo(this.lastPos);
+    this.lastPos.copy(this.group.position);
+    if (dt > 0) this.speed = this.speed * 0.8 + (moved / dt) * 0.2;
+
+    if (!!p.frozen !== this.frozen) {
+      this.frozen = !!p.frozen;
+      this.inner.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (m?.emissive) m.emissive.setHex(this.frozen ? 0x3a7bd5 : 0x000000);
+      });
+    }
+
+    // Which clip: a new swing restarts the stroke; otherwise run while moving, else idle.
+    const swinging = p.swingAge < 0.5;
+    if (swinging && this.clips.swing && p.swingAge < this.lastSwingAge) {
+      this.current?.fadeOut(0.05);
+      this.clips.swing.reset().setEffectiveTimeScale(1).fadeIn(0.05).play();
+      this.current = this.clips.swing;
+    } else if (!swinging || !this.clips.swing) {
+      this.play(this.speed > 0.6 ? this.clips.run ?? this.clips.idle : this.clips.idle);
+    }
+    this.lastSwingAge = p.swingAge;
+    if (!this.frozen) this.mixer?.update(dt);
+
+    // The racket follows the right hand and turns with the stroke.
+    if (this.hand) {
+      this.inner.updateMatrixWorld(true);
+      const w = this.hand.getWorldPosition(new THREE.Vector3());
+      this.racket.position.copy(this.inner.worldToLocal(w));
+      const { rx, ry, rz, twist } = swingPose(p);
+      const yaw = Math.PI + ((this.look.modelTurn ?? 0) * Math.PI) / 180;
+      if (!this.clips.swing) this.inner.rotation.y = yaw + twist * 0.6;
+      // Same angles as the built-in player's arm, but in the turned model's space.
+      this.racket.rotation.set(rx, ry - this.inner.rotation.y, rz, "YXZ");
+    }
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.stand.dispose();
+    this.inner.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry.dispose();
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
+        mat.dispose();
+      }
+    });
   }
 }
 
@@ -664,7 +893,8 @@ export class CharacterPreview {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
-  private model: PlayerModel | null = null;
+  private model: Player3D | null = null;
+  private t0 = performance.now();
   private raf = 0;
   private angle = 0;
   private closeUp = false;
@@ -692,8 +922,7 @@ export class CharacterPreview {
       this.scene.remove(this.model.group);
       this.model.dispose();
     }
-    this.model = new PlayerModel(look);
-    this.model.update({ x: 0, y: 0, swingAge: 9, swingSide: "forehand" }, 0);
+    this.model = makePlayer(look);
     this.scene.add(this.model.group);
     if (!this.raf) this.loop();
   }
@@ -702,8 +931,11 @@ export class CharacterPreview {
     this.raf = requestAnimationFrame(this.loop);
     if (!this.model) return;
     this.angle += 0.012;
+    // A forehand every 3 seconds, to show the racket and the swing.
+    const t = ((performance.now() - this.t0) / 1000) % 3;
+    this.model.update({ x: 0, y: 0, swingAge: t, swingSide: "forehand" }, 0);
     this.model.group.rotation.y = Math.PI + Math.sin(this.angle) * 0.9;
-    const h = this.model.group.children[0].scale.y;
+    const h = this.model.height;
     if (this.closeUp) {
       this.camera.position.set(0, 1.74 * h, 1.5);
       this.camera.lookAt(0, 1.66 * h, 0);
