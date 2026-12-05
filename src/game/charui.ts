@@ -4,7 +4,7 @@
  */
 import {
   BEARDS, CLOTHES, HAIR_COLORS, HAIR_STYLES, HEADWEAR, PATTERNS, SKINS,
-  allLooks, deleteLook, drawAvatar, getLook, isPreset, loadSelection, newLook, saveLook, saveSelection, type Look,
+  allLooks, deleteLook, drawAvatar, getLook, isPreset, loadSelection, newLook, saveLook, saveSelection, DEFAULT_IDS, type Look,
 } from "./characters";
 import { CharacterPreview } from "./court3d";
 import { deleteModelFile, forgetModelUrl, putModelFile } from "./models";
@@ -27,16 +27,27 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
   let editing: Look | null = null;
   let preview: CharacterPreview | null = null;
 
-  const current = (): [Look, Look] => [getLook(sel[0], "p1"), getLook(sel[1], "cpu")];
+  const current = (): [Look, Look] => [getLook(sel[0], DEFAULT_IDS[0]), getLook(sel[1], DEFAULT_IDS[1])];
+  /** Live 3D heads on the two menu cards, and the turning figures in the picker. */
+  const cardViews: (CharacterPreview | null)[] = [null, null];
+  const cardShown: string[] = ["", ""];
+  let tileViews: CharacterPreview[] = [];
+  const closeTiles = () => {
+    tileViews.forEach((v) => v.dispose());
+    tileViews = [];
+  };
 
   function paintCards() {
     const looks = current();
     document.querySelectorAll<HTMLButtonElement>("#char-row .char-card").forEach((card) => {
       const i = Number(card.dataset.slot) as 0 | 1;
       const cv = card.querySelector("canvas")!;
-      const c = cv.getContext("2d")!;
-      c.clearRect(0, 0, cv.width, cv.height);
-      drawAvatar(c, looks[i], cv.width / 2, cv.height / 2, cv.width / 2);
+      const key = JSON.stringify(looks[i]);
+      if (cardShown[i] !== key) {
+        cardShown[i] = key;
+        cardViews[i] ??= new CharacterPreview(cv, { closeUp: true, clickToZoom: false, swing: false });
+        cardViews[i]!.show(looks[i]);
+      }
       card.querySelector("b")!.textContent = looks[i].name;
       card.querySelector("small")!.textContent = i === 0 ? "Παίκτης 1" : two ? "Παίκτης 2" : "Υπολογιστής";
     });
@@ -46,12 +57,14 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
   function show(id: "menu" | "chars" | "editor") {
     for (const p of ["menu", "chars", "editor"]) $(p).classList.toggle("hidden", p !== id);
     if (id !== "editor") preview?.stop();
+    if (id !== "chars") closeTiles();
   }
 
   function openGrid(s: 0 | 1) {
     slot = s;
     $("chars-title").textContent = `Διάλεξε χαρακτήρα για: ${s === 0 ? "Παίκτη 1" : two ? "Παίκτη 2" : "τον υπολογιστή"}`;
     const grid = $("chars-grid");
+    closeTiles();
     grid.innerHTML = "";
     for (const l of allLooks()) {
       const tile = document.createElement("button");
@@ -59,20 +72,14 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
       if (l.id === sel[slot]) tile.classList.add("on");
       else if (l.id === sel[1 - slot]) tile.classList.add("taken");
       const cv = document.createElement("canvas");
-      cv.width = cv.height = 160;
-      drawAvatar(cv.getContext("2d")!, l, 80, 80, 80);
+      cv.width = 240;
+      cv.height = 320;
       const name = document.createElement("b");
       name.textContent = l.name;
-      const edit = document.createElement("span");
-      edit.className = "edit";
-      edit.textContent = "✏️";
-      edit.title = "Αλλαγή";
-      edit.setAttribute("role", "button");
-      edit.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openEditor(l);
-      });
-      tile.append(cv, name, edit);
+      tile.append(cv, name);
+      const view = new CharacterPreview(cv, { clickToZoom: false });
+      view.show(l);
+      tileViews.push(view);
       tile.addEventListener("click", () => {
         sel[slot] = l.id;
         saveSelection(sel);
@@ -81,11 +88,6 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
       });
       grid.append(tile);
     }
-    const add = document.createElement("button");
-    add.className = "char-tile add";
-    add.innerHTML = "<big>＋</big>Νέος χαρακτήρας";
-    add.addEventListener("click", () => openEditor(newLook()));
-    grid.append(add);
     show("chars");
   }
 
@@ -293,7 +295,7 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
     const saved = allLooks().find((x) => x.id === editing!.id);
     if (saved?.model?.startsWith("idb:")) deleteModelFile(saved.model.slice(4)).catch(() => {});
     deleteLook(editing.id);
-    if (!isPreset(editing.id)) sel = sel.map((id, i) => (id === editing!.id ? (i === 0 ? "p1" : "cpu") : id)) as [string, string];
+    if (!isPreset(editing.id)) sel = sel.map((id, i) => (id === editing!.id ? DEFAULT_IDS[i] : id)) as [string, string];
     saveSelection(sel);
     editing = null;
     paintCards();

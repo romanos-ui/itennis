@@ -959,8 +959,11 @@ export class CharacterPreview {
   private raf = 0;
   private angle = 0;
   private closeUp = false;
+  private swing = true;
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(private canvas: HTMLCanvasElement, opts: { closeUp?: boolean; clickToZoom?: boolean; swing?: boolean } = {}) {
+    this.closeUp = !!opts.closeUp;
+    this.swing = opts.swing !== false;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.setSize(canvas.width, canvas.height, false);
@@ -972,10 +975,25 @@ export class CharacterPreview {
     const sun = new THREE.DirectionalLight(0xffffff, 2);
     sun.position.set(2, 4, -3);
     this.scene.add(sun);
+    const front = new THREE.DirectionalLight(0xfff4e6, 1.2);
+    front.position.set(-1, 2.5, 4);
+    this.scene.add(front);
     const floor = new THREE.Mesh(new THREE.CircleGeometry(0.7, 32), new THREE.MeshStandardMaterial({ color: 0x3a6ea5 }));
     floor.rotation.x = -Math.PI / 2;
     this.scene.add(floor);
-    canvas.addEventListener("click", () => (this.closeUp = !this.closeUp));
+    if (opts.clickToZoom !== false) canvas.addEventListener("click", () => (this.closeUp = !this.closeUp));
+  }
+
+  /** Free the GPU context (each preview holds its own). */
+  dispose() {
+    this.stop();
+    if (this.model) {
+      this.scene.remove(this.model.group);
+      this.model.dispose();
+      this.model = null;
+    }
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
   }
 
   show(look: Look) {
@@ -994,7 +1012,7 @@ export class CharacterPreview {
     this.angle += 0.012;
     // A forehand every 3 seconds, to show the racket and the swing.
     const t = ((performance.now() - this.t0) / 1000) % 3;
-    this.model.update({ x: 0, y: 0, swingAge: t, swingSide: "forehand" }, 0);
+    this.model.update({ x: 0, y: 0, swingAge: this.swing ? t : 9, swingSide: "forehand" }, 0);
     this.model.group.rotation.y = Math.PI + Math.sin(this.angle) * 0.9;
     const h = this.model.height;
     if (this.closeUp) {
