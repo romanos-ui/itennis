@@ -20,6 +20,11 @@
           <canvas id="court" width="1100" height="640"></canvas>
           <div id="menu" class="menu">
             <h2 id="menu-title">Νέος αγώνας</h2>
+            <div class="char-row" id="char-row">
+              <button class="char-card" data-slot="0" title="Άλλαξε χαρακτήρα"><canvas width="112" height="112"></canvas><span><small>Παίκτης 1</small><b>Εσύ</b><i>αλλαγή ✏️</i></span></button>
+              <span class="vs">VS</span>
+              <button class="char-card" data-slot="1" title="Άλλαξε χαρακτήρα"><canvas width="112" height="112"></canvas><span><small>Υπολογιστής</small><b>Υπολογιστής</b><i>αλλαγή ✏️</i></span></button>
+            </div>
             <div class="opts" id="opt-mode">
               <button data-v="cpu" class="on">🤖 Με τον υπολογιστή</button><button data-v="2p">👥 2 παίκτες</button>
             </div>
@@ -43,6 +48,22 @@
               Χτύπα τη στιγμή που η μπάλα φτάνει δίπλα σου.<br />
               Νωρίς = η μπάλα πάει αριστερά, αργά = δεξιά (στο forehand). Ψηλή μπάλα + χτύπημα από ψηλά = καρφί.<br />
               Χωρίς κινητό: F forehand · B backhand · U lob · S από ψηλά · Space πέτα την μπάλα · διπλό κλικ: πλήρης οθόνη</p>
+          </div>
+          <div id="chars" class="menu chars-panel hidden">
+            <h2 id="chars-title">Διάλεξε χαρακτήρα</h2>
+            <div id="chars-grid" class="chars-grid"></div>
+            <div class="opts"><button id="chars-back">← Πίσω</button></div>
+          </div>
+          <div id="editor" class="menu editor-panel hidden">
+            <div class="editor">
+              <div class="preview-wrap"><canvas id="preview" width="300" height="400"></canvas><p class="muted small">κλικ: κοντινό στο πρόσωπο</p></div>
+              <div class="edit-form" id="edit-form">
+                <label class="ed-name">Όνομα <input id="ed-name" maxlength="16" autocomplete="off" /></label>
+              </div>
+            </div>
+            <div class="opts">
+              <button id="ed-save" class="on">✓ Αποθήκευση</button><button id="ed-delete">🗑 Διαγραφή</button><button id="ed-cancel">Άκυρο</button>
+            </div>
           </div>
           <div id="remote-wait" class="menu hidden">
             <h2>Αγώνας με φίλο</h2>

@@ -7,6 +7,7 @@ import { drawRacket } from "./racket";
 import { Tennis, type Snapshot } from "./tennis";
 import { HostLink, PhoneLink } from "./link";
 import { Court3D } from "./court3d";
+import { initCharacterUI } from "./charui";
 import { makeRoomCode, normalizeRoom, peerIdForRoom, peerOptions } from "../shared/room";
 import { makeRelay, type RelayLike } from "../shared/relay";
 
@@ -445,6 +446,7 @@ const tennis = new Tennis($<HTMLCanvasElement>("court"), {
   },
 });
 let mode: "cpu" | "2p" = "cpu";
+const chars = initCharacterUI((looks) => (tennis.looks = looks));
 let difficulty: "easy" | "medium" | "hard" = "medium";
 let sets: 1 | 3 = 1;
 let assist = (localStorage.getItem("itennis-assist") as "auto" | "half" | "manual" | null) ?? "half";
@@ -465,6 +467,7 @@ for (const [id, set] of [
     mode = v as typeof mode;
     $("opt-diff").classList.toggle("hidden", mode === "2p");
     $("p2").classList.toggle("highlight", mode === "2p");
+    chars.setTwoPlayer(mode === "2p");
   }],
 ] as const) {
   $(id).addEventListener("click", (e) => {
@@ -479,6 +482,7 @@ function startMatch() {
   $("menu").classList.add("hidden");
   tennis.assist = assist;
   tennis.powersOn = powers;
+  tennis.looks = chars.looks();
   tennis.start(difficulty, sets, mode === "2p");
 }
 
@@ -651,10 +655,11 @@ let menuShownFor = false;
 
 function frame() {
   tennis.frame(performance.now());
-  if (!isRemote && tennis.inMenu && $("menu").classList.contains("hidden") && !menuShownFor) {
+  if (!isRemote && tennis.inMenu && $("menu").classList.contains("hidden") && !menuShownFor && !chars.open()) {
     // Match over: bring the menu back after the result has been on screen for a bit.
     menuShownFor = true;
     setTimeout(() => {
+      if (chars.open()) return void (menuShownFor = false);
       $("menu-title").textContent = "Ξανά;";
       showStats();
       sfx.startMusic();
