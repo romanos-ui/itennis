@@ -98,7 +98,8 @@ export function allLooks(): Look[] {
   const byId = new Map(saved.map((l) => [l.id, l]));
   const out = PRESETS.map((p) => ({ ...p, ...(byId.get(p.id) ?? {}) }));
   for (const l of saved) if (!PRESETS.some((p) => p.id === l.id)) out.push({ ...base, ...l });
-  return out;
+  // Only characters with a real 3D model are offered (Roman, 5 Dec); the others stay in the code.
+  return out.filter((l) => l.model);
 }
 
 export function saveLook(look: Look) {
@@ -120,7 +121,7 @@ export function newLook(): Look {
 
 export function getLook(id: string | undefined, fallback: string): Look {
   const all = allLooks();
-  return all.find((l) => l.id === id) ?? all.find((l) => l.id === fallback)!;
+  return all.find((l) => l.id === id) ?? all.find((l) => l.id === fallback) ?? all[0] ?? PRESETS[0];
 }
 
 export function loadSelection(): [string, string] {
@@ -130,8 +131,11 @@ export function loadSelection(): [string, string] {
   } catch {
     /* ignore */
   }
-  return ["p1", "cpu"];
+  return [DEFAULT_IDS[0], DEFAULT_IDS[1]];
 }
+
+/** Who plays when nothing was chosen yet. */
+export const DEFAULT_IDS = ["romanos", "marianna"] as const;
 
 export const saveSelection = (sel: [string, string]) => localStorage.setItem(SEL, JSON.stringify(sel));
 
