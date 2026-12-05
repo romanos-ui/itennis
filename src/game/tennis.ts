@@ -2,6 +2,7 @@ import { CONFIG } from "../config";
 import { Score, type Who } from "./score";
 import { Sfx } from "./audio";
 import type { Court3D } from "./court3d";
+import { PRESETS, drawAvatar, type Look } from "./characters";
 
 /**
  * Step 3: the tennis match.
@@ -126,6 +127,8 @@ export interface Snapshot {
   orb: { x: number; y: number; kind: PowerKind; age: number; ttl: number } | null;
   powers: { who: Who; kind: ActiveKind; ttl: number }[];
   look: BallLook;
+  /** The players' characters (sent about once a second). */
+  looks?: [Look, Look];
 }
 
 export class Tennis {
@@ -158,6 +161,9 @@ export class Tennis {
   /** Which players are people (the other one is the computer). */
   private human: [boolean, boolean] = [true, false];
   names: [string, string] = ["Εσύ", "Υπολογιστής"];
+  /** How the two players look (characters.ts). Replace the whole pair to change it. */
+  looks: [Look, Look] = [PRESETS[0], PRESETS[1]];
+  private looksSentAt = -9;
   private spokenNames: [string, string] = ["εσύ", "υπολογιστής"];
   /** Whose side the camera is on (1 = friend's screen in an online match). */
   view: Who = 0;
@@ -199,8 +205,12 @@ export class Tennis {
   start(difficulty: keyof typeof CONFIG.ai, sets: 1 | 3, twoPlayer = false) {
     this.difficulty = difficulty;
     this.human = [true, twoPlayer];
-    this.names = twoPlayer ? ["Παίκτης 1", "Παίκτης 2"] : ["Εσύ", "Υπολογιστής"];
-    this.spokenNames = twoPlayer ? ["παίκτης ένα", "παίκτης δύο"] : ["εσύ", "υπολογιστής"];
+    // Names come from the characters; the two default ones keep the old wording.
+    const fallback: [string, string] = twoPlayer ? ["Παίκτης 1", "Παίκτης 2"] : ["Εσύ", "Υπολογιστής"];
+    const spoken: [string, string] = twoPlayer ? ["παίκτης ένα", "παίκτης δύο"] : ["εσύ", "υπολογιστής"];
+    const isDefault = (w: Who) => this.looks[w].id === (w === 0 ? "p1" : "cpu") && this.looks[w].name === PRESETS[w].name;
+    this.names = [0, 1].map((w) => (isDefault(w as Who) ? fallback[w] : this.looks[w].name.trim() || fallback[w])) as [string, string];
+    this.spokenNames = [0, 1].map((w) => (isDefault(w as Who) ? spoken[w] : this.names[w])) as [string, string];
     this.score = new Score(sets);
     this.score.server = 0;
     this.popups = [];
@@ -389,7 +399,7 @@ export class Tennis {
     const hitterReason = reason;
     const ev = this.score.point(w);
     this.record("point", { winner: w, reason: hitterReason });
-    const who = this.twoPlayer ? `Πόντος: ${this.names[w]}` : w === 0 ? "Πόντος για σένα!" : "Πόντος για τον υπολογιστή";
+    const who = this.twoPlayer ? `Πόντος: ${this.names[w]}` : w === 0 ? "Πόντος για σένα!" : (this.names[1] === "Υπολογιστής" ? "Πόντος για τον υπολογιστή" : `Πόντος: ${this.names[1]}`);
     // Crowd + umpire
     const great = /Winner|Άσος/.test(reason);
     if (this.twoPlayer) {
@@ -406,12 +416,12 @@ export class Tennis {
     else if (words[reason]) this.fx("say", words[reason]);
     const good = this.twoPlayer ? (w === 0 ? "#74c0fc" : "#ff8787") : w === 0 ? "#69db7c" : "#ff8787";
     this.popup(reason, who, good, true);
-    const gname = this.twoPlayer ? this.names[w] : w === 0 ? "για σένα" : "υπολογιστή";
+    const gname = this.twoPlayer ? this.names[w] : w === 0 ? "για σένα" : this.names[1] === "Υπολογιστής" ? "υπολογιστή" : this.names[1];
     if (ev === "game") this.popup(`Game ${gname}`, this.score.gamesText(), "#d7f34a", true);
     if (ev === "set") this.popup(`Σετ ${gname}`, this.score.gamesText(), "#d7f34a", true);
     if (ev === "match") {
       this.setState("matchOver");
-      this.popup(this.twoPlayer ? `🏆 Νικητής: ${this.names[w]}` : w === 0 ? "🏆 Κέρδισες τον αγώνα!" : "Ο υπολογιστής κέρδισε", this.score.setsText(), "#d7f34a", true);
+      this.popup(this.twoPlayer ? `🏆 Νικητής: ${this.names[w]}` : w === 0 ? "🏆 Κέρδισες τον αγώνα!" : this.names[1] === "Υπολογιστής" ? "Ο υπολογιστής κέρδισε" : `🏆 Νικητής: ${this.names[1]}`, this.score.setsText(), "#d7f34a", true);
       this.fx("fanfare", this.twoPlayer || w === 0);
       this.record("match over", { winner: w, sets: this.score.setsText() });
       return;
@@ -575,7 +585,7 @@ export class Tennis {
       this.powers = this.powers.filter((p) => !(p.who === w && p.kind === orb.kind));
       this.powers.push({ who: w, kind: orb.kind, until: this.now + P.duration });
     }
-    const name = this.twoPlayer ? this.names[w] : w === 0 ? "Εσύ" : "Ο υπολογιστής";
+    const name = this.twoPlayer ? this.names[w] : w === 0 ? "Εσύ" : this.names[1] === "Υπολογιστής" ? "Ο υπολογιστής" : this.names[1];
     this.popup(`${info.emoji} ${info.name}!`, `${name}: ${orb.kind === "freeze" ? `${this.twoPlayer ? this.names[o] : o === 0 ? "εσύ" : "ο υπολογιστής"} παγώνει ${P.freeze} δευτ.` : info.desc}`, "#e599f7", true);
     this.fx("powerup");
     this.record("power", { who: w, power: orb.kind, how });
@@ -973,6 +983,7 @@ export class Tennis {
       orb: this.orb ? { x: this.orb.x, y: this.orb.y, kind: this.orb.kind, age: this.now - this.orb.born, ttl: this.orb.until - this.now } : null,
       powers: this.powers.filter((p) => p.until > this.now).map((p) => ({ who: p.who, kind: p.kind, ttl: p.until - this.now })),
       look: this.ballLook(),
+      looks: this.now - this.looksSentAt > 1 ? ((this.looksSentAt = this.now), this.looks) : undefined,
     };
   }
 
@@ -992,6 +1003,7 @@ export class Tennis {
     this.callText = s.callText;
     this.faults = s.faults;
     this.names = s.names;
+    if (s.looks && JSON.stringify(s.looks) !== JSON.stringify(this.looks)) this.looks = s.looks;
     this.human = [true, s.twoPlayer];
     this.difficulty = s.difficulty as keyof typeof CONFIG.ai;
     this.popups = s.popups.map((p) => ({ text: p.text, sub: p.sub, color: p.color, until: now + p.ttl, big: p.big }));
@@ -1093,6 +1105,7 @@ export class Tennis {
     const W = this.canvas.width, H = this.canvas.height;
     const look = this.remote ? this.remoteLook : this.ballLook();
     if (this.court3d) {
+      this.court3d.setLooks(this.looks);
       const orb = this.orb ? { x: this.orb.x, y: this.orb.y, z: this.orbZ() } : null;
       this.court3d.render({
         ball: { ...this.ball.p, visible: this.ball.visible },
@@ -1108,6 +1121,8 @@ export class Tennis {
         const p = this.court3d.project(orb.x, orb.y, orb.z);
         if (p) this.drawOrbIcon(p.x, p.y, p.s);
       }
+      const court3d = this.court3d;
+      this.drawNameTags((x, y, z) => court3d.project(x, y, z));
       this.drawHud();
       return;
     }
@@ -1159,6 +1174,7 @@ export class Tennis {
     if (this.orb && !orbFar) this.drawOrb();
     if (!ballFar) this.drawBall(look);
     this.drawPlayer(near);
+    this.drawNameTags((x, y, z) => this.proj(x, y, z));
     this.drawHud();
   }
 
@@ -1277,18 +1293,23 @@ export class Tennis {
     const feet = this.proj(pl.x, pl.y, 0);
     const head = this.proj(pl.x, pl.y, 1.75 * big);
     const s = feet.s * big;
-    const base = this.has(w, "frozen") ? "165, 216, 255" : w === 0 ? "77, 171, 247" : "255, 107, 107";
-    const color = `rgba(${base}, ${w === this.view ? 0.55 : 1})`;
+    const lk = this.looks[w];
+    const frozen = this.has(w, "frozen");
+    const color = frozen ? "#a5d8ff" : lk.shirt;
+    c.globalAlpha = w === this.view ? 0.6 : 1;
     c.fillStyle = "rgba(0,0,0,0.3)";
     c.beginPath();
     c.ellipse(feet.x, feet.y, 0.4 * s, 0.12 * s, 0, 0, Math.PI * 2);
     c.fill();
     c.fillStyle = color;
     const bw = 0.45 * s;
-    c.fillRect(feet.x - bw / 2, head.y + 0.25 * s, bw, feet.y - head.y - 0.25 * s);
-    c.beginPath();
-    c.arc(head.x, head.y + 0.12 * s, 0.14 * s, 0, Math.PI * 2);
-    c.fill();
+    c.fillRect(feet.x - bw / 2, head.y + 0.25 * s, bw, (feet.y - head.y - 0.25 * s) * 0.55);
+    c.fillStyle = frozen ? "#a5d8ff" : lk.shorts;
+    c.fillRect(feet.x - bw / 2, head.y + 0.25 * s + (feet.y - head.y - 0.25 * s) * 0.55, bw, (feet.y - head.y - 0.25 * s) * 0.2);
+    c.fillStyle = frozen ? "#a5d8ff" : lk.skin;
+    c.fillRect(feet.x - bw / 2 + bw * 0.1, head.y + 0.25 * s + (feet.y - head.y - 0.25 * s) * 0.75, bw * 0.8, (feet.y - head.y - 0.25 * s) * 0.25);
+    drawAvatar(c, lk, head.x, head.y + 0.12 * s, Math.max(4, 0.2 * s));
+    c.globalAlpha = 1;
     // Racket: swings through an arc for a moment after a hit.
     const since = this.now - pl.swingAt;
     const k = Math.min(1, since / 0.3);
@@ -1313,6 +1334,31 @@ export class Tennis {
     c.beginPath();
     c.ellipse(ex, ey, 0.16 * s, 0.11 * s, ang, 0, Math.PI * 2);
     c.stroke();
+  }
+
+  /** Each player's name over their head (only for characters with a name of their own). */
+  private drawNameTags(project: (x: number, y: number, z: number) => { x: number; y: number; s: number } | null) {
+    if (this.state === "menu") return;
+    const c = this.ctx;
+    for (const w of [0, 1] as Who[]) {
+      const name = this.names[w];
+      if (name === "Εσύ" || name === "Υπολογιστής" || name.startsWith("Παίκτης ")) continue;
+      const pl = this.players[w];
+      const p = project(pl.x, pl.y, 2.15 * this.playerScale(w) * this.looks[w].height);
+      if (!p) continue;
+      const size = Math.round(Math.max(13, Math.min(24, p.s * 0.28)));
+      c.font = `bold ${size}px system-ui, sans-serif`;
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      const tw = c.measureText(name).width + 14;
+      c.fillStyle = "rgba(0,0,0,0.55)";
+      c.fillRect(p.x - tw / 2, p.y - size * 0.75, tw, size * 1.5);
+      c.fillStyle = this.looks[w].shirt;
+      c.fillRect(p.x - tw / 2, p.y + size * 0.75 - 3, tw, 3);
+      c.fillStyle = "#fff";
+      c.fillText(name, p.x, p.y);
+    }
+    c.textAlign = "left";
   }
 
   private drawHud() {
