@@ -407,28 +407,31 @@ export class PlayerModel implements Player3D {
     const skull = new THREE.Mesh(new THREE.SphereGeometry(R, 20, 16), skin);
     skull.scale.set(1, 1.1, 1);
     head.add(skull);
-    const eyeM = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.3 });
-    for (const x of [-0.042, 0.042]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), eyeM);
-      eye.position.set(x, 0.015, -R * 0.93);
-      head.add(eye);
+    if (look.species === "cat") addCatFace(head, look, skin, R, skull);
+    else {
+      const eyeM = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.3 });
+      for (const x of [-0.042, 0.042]) {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), eyeM);
+        eye.position.set(x, 0.015, -R * 0.93);
+        head.add(eye);
+      }
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.045, 6), skin);
+      nose.rotation.x = -Math.PI / 2;
+      nose.position.set(0, -0.015, -R * 1.02);
+      for (const x of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), skin);
+        ear.scale.set(0.6, 1, 1);
+        ear.position.set(x * R * 0.98, 0, 0);
+        head.add(ear);
+      }
+      head.add(nose);
     }
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.045, 6), skin);
-    nose.rotation.x = -Math.PI / 2;
-    nose.position.set(0, -0.015, -R * 1.02);
-    for (const x of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), skin);
-      ear.scale.set(0.6, 1, 1);
-      ear.position.set(x * R * 0.98, 0, 0);
-      head.add(ear);
-    }
-    head.add(nose);
     addHair(head, look, hairM, R);
     addBeard(head, look, mat(look.beardColor, 0.95), R);
     if (look.glasses || look.sunglasses) {
-      const gm = new THREE.MeshStandardMaterial({ color: look.sunglasses ? 0xd8dcdf : 0x111111, roughness: 0.4, metalness: 0.3 });
+      const gm = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.frameColor ?? (look.sunglasses ? "#d8dcdf" : "#111111")), roughness: 0.4, metalness: 0.3 });
       if (look.sunglasses) {
-        const lensM = new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.25, side: THREE.DoubleSide });
+        const lensM = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.lensColor ?? "#1a1a22"), roughness: 0.25, side: THREE.DoubleSide, transparent: !!look.lensColor, opacity: look.lensColor ? 0.8 : 1 });
         for (const x of [-0.045, 0.045]) {
           const lens = new THREE.Mesh(new THREE.CircleGeometry(0.03, 16), lensM);
           lens.position.set(x, 0.015, -R * 1.07);
@@ -461,6 +464,16 @@ export class PlayerModel implements Player3D {
       head.add(band);
     }
     this.body.add(head);
+    if (look.species === "cat") {
+      head.scale.setScalar(1.35); // big cartoon cat head
+      head.position.y = 1.76;
+      // Tail: a curve of fur behind, in the stripe colour at the tip.
+      const pts = [new THREE.Vector3(0, 0.95, 0.12), new THREE.Vector3(0, 0.75, 0.35), new THREE.Vector3(0, 0.95, 0.55), new THREE.Vector3(0.05, 1.25, 0.6)];
+      const tail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.04, 8), skin);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 6), mat(look.patternColor));
+      tip.position.copy(pts[3]);
+      this.body.add(tail, tip);
+    }
 
     // Racket arm, pivoting at the right shoulder
     const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.5, 4, 8), skin);
@@ -757,6 +770,54 @@ function shell(r: number, m: THREE.Material, theta0: number, theta1: number, phi
   const mesh = new THREE.Mesh(g, m);
   mesh.scale.set(1, 1.1, 1);
   return mesh;
+}
+
+function addCatFace(head: THREE.Group, look: Look, fur: THREE.Material, R: number, skull: THREE.Mesh) {
+  skull.scale.set(1.18, 1.0, 1.05);
+  const stripe = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.patternColor), roughness: 0.9 });
+  for (const x of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.1, 4), fur);
+    ear.position.set(x * 0.08, R * 0.95, 0);
+    ear.rotation.z = -x * 0.35;
+    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.06, 4), new THREE.MeshStandardMaterial({ color: 0xf2a0b0 }));
+    inner.position.set(x * 0.078, R * 0.92, -0.022);
+    inner.rotation.z = -x * 0.35;
+    head.add(ear, inner);
+    // Stripes on the forehead
+    const st = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.05, 0.01), stripe);
+    st.position.set(x * 0.03, R * 0.62, -R * 0.82);
+    st.rotation.x = 0.5;
+    head.add(st);
+  }
+  const mid = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.06, 0.01), stripe);
+  mid.position.set(0, R * 0.68, -R * 0.78);
+  mid.rotation.x = 0.55;
+  head.add(mid);
+  const eyeM = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.lensColor ?? "#e8c13a"), roughness: 0.2, emissive: 0x221a00 });
+  const pupilM = new THREE.MeshStandardMaterial({ color: 0x111111 });
+  for (const x of [-0.048, 0.048]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 8), eyeM);
+    eye.scale.set(1, look.sleepy ? 0.45 : 1, 0.6);
+    eye.position.set(x, 0.02, -R * 0.93);
+    const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.008, look.sleepy ? 0.01 : 0.03, 0.006), pupilM);
+    pupil.position.set(x, 0.02, -R * 0.93 - 0.014);
+    head.add(eye, pupil);
+  }
+  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), new THREE.MeshStandardMaterial({ color: 0xf3ead8, roughness: 0.9 }));
+  muzzle.scale.set(1.2, 0.75, 0.7);
+  muzzle.position.set(0, -0.04, -R * 0.92);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), new THREE.MeshStandardMaterial({ color: 0xe27a8c }));
+  nose.scale.set(1.3, 0.8, 0.8);
+  nose.position.set(0, -0.022, -R * 1.2);
+  head.add(muzzle, nose);
+  const wm = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  for (const x of [-1, 1])
+    for (const a of [-0.15, 0.1]) {
+      const w = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.003, 0.003), wm);
+      w.position.set(x * 0.09, -0.04 + a * 0.1, -R * 1.05);
+      w.rotation.z = x * a;
+      head.add(w);
+    }
 }
 
 function addHair(head: THREE.Group, look: Look, m: THREE.Material, R: number) {

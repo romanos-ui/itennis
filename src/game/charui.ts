@@ -172,7 +172,8 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
     row(label, box);
   }
 
-  colours("Δέρμα", "skin", SKINS);
+  choices("Είδος", "species" as keyof Look, [["human", "🧑 Άνθρωπος"], ["cat", "🐱 Γάτα"]]);
+  colours("Δέρμα / γούνα", "skin", [...SKINS, "#8a8378", "#c98a3f", "#1b1512", "#f2f2f2"]);
   choices("Μαλλιά", "hair", HAIR_STYLES);
   colours("Χρώμα μαλλιών", "hairColor", HAIR_COLORS);
   choices("Γένια", "beard", BEARDS);
@@ -186,6 +187,7 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
   colours("Χρώμα καπέλου", "headwearColor", CLOTHES);
   choices("Γυαλιά", "glasses" as keyof Look, [["false", "Όχι"], ["true", "Ναι"]]);
   choices("Γυαλιά ηλίου", "sunglasses" as keyof Look, [["false", "Όχι"], ["true", "Ναι"]]);
+  choices("Νυσταγμένα μάτια", "sleepy" as keyof Look, [["false", "Όχι"], ["true", "Ναι"]]);
   choices("Κολιέ", "necklace" as keyof Look, [["false", "Όχι"], ["true", "Ναι"]]);
   // 3D model from a file (e.g. Tripo export), kept in this browser.
   {
@@ -246,6 +248,8 @@ export function initCharacterUI(onChange: (looks: [Look, Look]) => void): Charac
     editing.glasses = String(editing.glasses) === "true";
     editing.necklace = String(editing.necklace) === "true";
     editing.sunglasses = String(editing.sunglasses) === "true";
+    editing.sleepy = String(editing.sleepy) === "true";
+    editing.species ??= "human";
   };
   refresh.unshift(fixBooleans);
 
