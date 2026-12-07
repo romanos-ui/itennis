@@ -20,7 +20,7 @@ const SERVICE = 6.4;
 export interface View3D {
   ball: { x: number; y: number; z: number; visible: boolean };
   trail: { x: number; y: number; z: number }[];
-  players: { x: number; y: number; swingAge: number; swingSide: "forehand" | "backhand" | "overhead"; scale?: number; frozen?: boolean }[];
+  players: { x: number; y: number; swingAge: number; swingSide: "forehand" | "backhand" | "overhead"; scale?: number; frozen?: boolean; aim?: Aim }[];
   /** Whose side the camera is on. */
   view: 0 | 1;
   now: number;
@@ -343,7 +343,10 @@ export interface Player3D {
   dispose(): void;
 }
 
-export interface PlayerPose { x: number; y: number; swingAge: number; swingSide: string; scale?: number; frozen?: boolean }
+/** Live racket direction from the phone: degrees to the player's right of straight ahead, and up. */
+export interface Aim { right: number; elev: number }
+
+export interface PlayerPose { x: number; y: number; swingAge: number; swingSide: string; scale?: number; frozen?: boolean; aim?: Aim }
 
 /** A procedural player, or a loaded 3D model (GLB) when the character has one. */
 export function makePlayer(look: Look): Player3D {
@@ -598,6 +601,23 @@ function racketMesh() {
 
 const gltfLoader = new GLTFLoader();
 
+/** Which way the racket mesh points from the grip (handle → head). */
+const RACKET_AXIS = new THREE.Vector3(0, -0.2, -0.38).normalize();
+
+/** a − b in degrees, wrapped to -180…180. */
+const angleDelta = (a: number, b: number) => ((((a - b) % 360) + 540) % 360) - 180;
+
+/** Turn a bone so that the direction to its child bone points along dir (world space). */
+function aimBone(bone: THREE.Object3D, child: THREE.Object3D, dir: THREE.Vector3) {
+  bone.updateWorldMatrix(true, false);
+  const q = bone.getWorldQuaternion(new THREE.Quaternion());
+  const axis = child.position.clone().normalize().applyQuaternion(q);
+  const turned = new THREE.Quaternion().setFromUnitVectors(axis, dir.clone().normalize()).multiply(q);
+  const parentQ = bone.parent ? bone.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion();
+  bone.quaternion.copy(parentQ.invert().multiply(turned));
+  bone.updateWorldMatrix(false, true);
+}
+
 /**
  * A player from a GLB file (e.g. made with Tripo: image → 3D → rig → animations idle / run / slash).
  * Until the file has loaded (or if it fails) the procedural player stands in.
@@ -612,6 +632,11 @@ export class GltfPlayer implements Player3D {
   private clips: { idle?: THREE.AnimationAction; run?: THREE.AnimationAction; swing?: THREE.AnimationAction } = {};
   private current: THREE.AnimationAction | undefined;
   private hand: THREE.Object3D | null = null;
+  private root: THREE.Object3D | null = null;
+  /** Arm bones (upper arm, forearm, hand) posed by the game for tennis; null if the rig has none. */
+  private arms: { r: THREE.Object3D[]; l: THREE.Object3D[] } | null = null;
+  /** Smoothed live aim from the phone. */
+  private aimS: Aim | null = null;
   private racket = racketMesh();
   private last = performance.now();
   private lastPos = new THREE.Vector3();
@@ -672,6 +697,8 @@ export class GltfPlayer implements Player3D {
         a.clampWhenFinished = true;
         this.clips.swing = a;
       }
+      // The arms are posed by the game (tennis ready position + strokes), so a "slash" clip
+      // is only used for rigs without recognisable arm bones.
       this.clips.idle ??= this.mixer.clipAction(gltf.animations[0]);
     }
     // Right hand bone, to hold the racket.
@@ -682,6 +709,15 @@ export class GltfPlayer implements Player3D {
       names.find((o) => /right.*hand|hand.*right|hand_r|r_hand/i.test(o.name)) ??
       null;
     if (this.hand) this.inner.add(this.racket);
+    const bone = (end: string) => names.find((o) => o.name.toLowerCase().endsWith(end.toLowerCase()));
+    const r = [bone("RightArm"), bone("RightForeArm"), bone("RightHand")];
+    const l = [bone("LeftArm"), bone("LeftForeArm"), bone("LeftHand")];
+    if (r.every(Boolean) && l.every(Boolean)) {
+      this.arms = { r: r as THREE.Object3D[], l: l as THREE.Object3D[] };
+      this.hand = r[2]!;
+      this.clips.swing = undefined;
+    }
+    this.root = root;
 
     this.group.remove(this.stand.group);
     this.stand.dispose();
@@ -733,6 +769,10 @@ export class GltfPlayer implements Player3D {
     this.lastSwingAge = p.swingAge;
     if (!this.frozen) this.mixer?.update(dt);
 
+    if (this.arms && this.root) {
+      this.poseArms(p);
+      return;
+    }
     // The racket follows the right hand and turns with the stroke.
     if (this.hand) {
       this.inner.updateMatrixWorld(true);
@@ -744,6 +784,70 @@ export class GltfPlayer implements Player3D {
       // Same angles as the built-in player's arm, but in the turned model's space.
       this.racket.rotation.set(rx, ry - this.inner.rotation.y, rz, "YXZ");
     }
+  }
+
+  /**
+   * Tennis arms on top of the idle / run clip: right arm holds the racket in front (ready position)
+   * and swings it for forehand, backhand and overhead; left arm in front for balance.
+   * Directions are in the model's own space: forward = +z, character's right = -x, up = +y.
+   */
+  private poseArms(p: PlayerPose) {
+    const arms = this.arms!;
+    const t = p.swingAge;
+    const k = Math.min(1, Math.max(0, t / 0.32));
+    const e = 1 - (1 - k) ** 3;
+    const D = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).normalize();
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    // Horizontal direction at angle a from forward towards the character's right.
+    const h = (a: number) => new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+    const deg = Math.PI / 180;
+    let upper: THREE.Vector3, fore: THREE.Vector3, twist = 0;
+    if (p.aim) {
+      // Live from the phone: the racket points where the phone points (smoothed a little).
+      const s = (this.aimS ??= { ...p.aim });
+      s.right += angleDelta(p.aim.right, s.right) * 0.45;
+      s.elev += (p.aim.elev - s.elev) * 0.45;
+      const r = Math.max(-160, Math.min(160, s.right)) * deg;
+      const el = Math.max(-80, Math.min(88, s.elev)) * deg;
+      fore = h(r).multiplyScalar(Math.cos(el)).add(V(0, Math.sin(el), 0)).normalize();
+      // Elbow: between hanging down and the racket direction, a little out to the right.
+      upper = fore.clone().multiplyScalar(0.55).add(V(0, -0.75 + Math.max(0, Math.sin(el)) * 0.9, 0)).add(h(90 * deg).multiplyScalar(0.18)).normalize();
+      twist = Math.max(-1, Math.min(1, s.right / 100)) * 0.55;
+    } else if (t < 0.45 && p.swingSide === "overhead") {
+      this.aimS = null;
+      const a = (-40 + e * 150) * deg; // from up-and-back over the head to forward-down
+      upper = D(-0.25, Math.cos(a), Math.sin(a));
+      fore = D(-0.1, Math.cos(a + 0.5), Math.sin(a + 0.5));
+    } else if (t < 0.45) {
+      this.aimS = null;
+      const fh = p.swingSide !== "backhand";
+      const a = (fh ? 115 - e * 175 : -125 + e * 185) * deg; // round the body to the other side
+      upper = h(a).multiplyScalar(0.9).add(V(0, -0.45, 0)).normalize();
+      fore = h(a + (fh ? -25 : 25) * deg).add(V(0, -0.05, 0)).normalize();
+      twist = fh ? 0.5 - e : -0.6 + e;
+    } else {
+      this.aimS = null;
+      // Ready: racket in front at waist height, a little to the right.
+      upper = h(30 * deg).multiplyScalar(0.45).add(V(0, -0.9, 0)).normalize();
+      fore = h(10 * deg).add(V(0, 0.05, 0)).normalize();
+    }
+    const yaw = Math.PI + ((this.look.modelTurn ?? 0) * Math.PI) / 180;
+    this.inner.rotation.y = yaw + twist * 0.6;
+    this.inner.updateMatrixWorld(true);
+    const rootQ = this.root!.getWorldQuaternion(new THREE.Quaternion());
+    const toWorld = (v: THREE.Vector3) => v.clone().applyQuaternion(rootQ);
+    aimBone(arms.r[0], arms.r[1], toWorld(upper));
+    aimBone(arms.r[1], arms.r[2], toWorld(fore));
+    // Left arm: forward and across, as if steadying the racket.
+    aimBone(arms.l[0], arms.l[1], toWorld(D(0.15, -0.8, 0.5)));
+    aimBone(arms.l[1], arms.l[2], toWorld(D(-0.45, -0.15, 1)));
+
+    // Racket in the right hand, pointing on along the forearm.
+    const w = arms.r[2].getWorldPosition(new THREE.Vector3());
+    this.racket.position.copy(this.inner.worldToLocal(w));
+    const innerQ = this.inner.getWorldQuaternion(new THREE.Quaternion());
+    const dir = toWorld(fore).applyQuaternion(innerQ.invert());
+    this.racket.quaternion.setFromUnitVectors(RACKET_AXIS, dir);
   }
 
   dispose() {

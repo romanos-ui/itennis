@@ -179,6 +179,8 @@ export class Tennis {
   /** "Σούπερ δυνάμεις" mode. */
   powersOn = false;
   private moveIn: [number, number] = [0, 0];
+  /** Live racket direction from each phone (raw frames), for the 3D arm. */
+  private aim: ({ right: number; elev: number; at: number } | null)[] = [null, null];
   /** Forward (towards the net) / back, from small movements of the phone. */
   private moveInY: [number, number] = [0, 0];
   private moveAt: [number, number] = [-9, -9];
@@ -229,6 +231,17 @@ export class Tennis {
   private record(kind: string, data: Record<string, unknown> = {}) {
     const sc = this.score;
     this.log.push({ t: Math.round((this.now - this.matchStart) * 10) / 10, kind, score: `${sc.games[0]}-${sc.games[1]} ${sc.points[0]}-${sc.points[1]}`, ...data });
+  }
+
+  /** The phone's racket direction right now (degrees right of ahead, degrees up). */
+  setAim(who: Who, right: number, elev: number) {
+    if (!isFinite(right) || !isFinite(elev)) return;
+    this.aim[who] = { right, elev, at: performance.now() / 1000 };
+  }
+
+  private liveAim(w: Who) {
+    const a = this.aim[w];
+    return a && performance.now() / 1000 - a.at < 0.4 ? { right: a.right, elev: a.elev } : undefined;
   }
 
   /** Thumb strip / arrow keys: -1 = run left, 1 = right (as that player sees the court), 0 = stop. */
@@ -1110,7 +1123,7 @@ export class Tennis {
       this.court3d.render({
         ball: { ...this.ball.p, visible: this.ball.visible },
         trail: this.trail,
-        players: this.players.map((p, i) => ({ x: p.x, y: p.y, swingAge: this.now - p.swingAt, swingSide: p.swingSide, scale: this.playerScale(i as Who), frozen: this.has(i as Who, "frozen") })),
+        players: this.players.map((p, i) => ({ x: p.x, y: p.y, swingAge: this.now - p.swingAt, swingSide: p.swingSide, scale: this.playerScale(i as Who), frozen: this.has(i as Who, "frozen"), aim: this.liveAim(i as Who) })),
         view: this.view,
         now: this.now,
         look,

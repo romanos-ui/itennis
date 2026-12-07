@@ -233,6 +233,7 @@ function onMessage(msg: ControllerToGame) {
       }
       if (latest && msg.t < latest.t) break; // unordered channel: skip frames older than what we show
       latest = msg;
+      if (msg.zone && !isRemote) tennis.setAim(0, msg.zone.right, msg.zone.elev);
       const r = msg.rotationRate;
       history.push({ t: performance.now(), a: r.alpha, b: r.beta, g: r.gamma, m: Math.hypot(r.alpha, r.beta, r.gamma) });
       break;
@@ -516,6 +517,10 @@ if (!isRemote) {
     },
     onToss: (gameT) => tennis.toss(1, gameT / 1000),
     onMove: (x, y) => tennis.setMove(1, x, y),
+    // Live racket direction for Player 2's 3D arm.
+    onRaw: (m) => {
+      if (m.zone) tennis.setAim(1, m.zone.right, m.zone.elev);
+    },
     onStatus: (text, ok) => {
       const el = $("p2-status");
       el.textContent = text;
@@ -529,6 +534,14 @@ if (!isRemote) {
       tennis.extraGrace[1] = 0.25;
     },
   });
+  // Player 2's connection numbers, to see why it feels slow.
+  setInterval(() => {
+    if (!p2?.connected || p2.isScreen) return;
+    const up = p2.uplink, rtt = p2.rtt;
+    const el = $("p2-net");
+    el.textContent = `κινητό→οθόνη ≈ ${isNaN(up) ? "–" : Math.round(up)} ms · ping ${isNaN(rtt) ? "–" : Math.round(rtt)} ms · αισθητήρας ${p2.motionHz || "–"} Hz`;
+    el.style.color = !isNaN(up) && up < 80 ? "#8f8" : "#f88";
+  }, 500);
   // Friend's screen: send what to draw, 60 times a second.
   setInterval(() => {
     if (p2?.isScreen && p2.connected) p2.send({ type: "state", s: { ...tennis.snapshot(), rtt: p2.rtt } });
@@ -606,7 +619,7 @@ setInterval(() => {
 }, 500);
 
 function reportText() {
-  return tennis.report(`v${VERSION} · ${new Date().toLocaleString("el-GR")} · ${$("ping").textContent} · ${$("device").textContent}`);
+  return tennis.report(`v${VERSION} · ${new Date().toLocaleString("el-GR")} · ${$("ping").textContent} · ${$("device").textContent} · Π2: ${$("p2-net").textContent || "–"}`);
 }
 $("copy-report").addEventListener("click", async () => {
   const text = reportText();
